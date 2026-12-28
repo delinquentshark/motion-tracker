@@ -1,13 +1,15 @@
 # Motion Tracker
 
-Pin text to something moving in a video, or hide it.
+Pin text or pictures to something moving in a video, or hide it.
 
 **Use it now: https://delinquentshark.github.io/motion-tracker/**
 
-- **Objects:** text, plus pixelate, blur and solid block covers. Add as many as you like.
-- **Movement:** follow something automatically, drag by hand while the video plays, or set points.
-- **Covers:** strength from 1 to 10, oval or box, and they resize with what they follow.
-- **Saving:** makes an MP4 with everything drawn in and the sound kept.
+- **Text:** 19 fonts, any size, bold, italic, outlines, shadows, glow and ready-made styles.
+- **Pictures and stickers:** your own files, shapes or emoji.
+- **Covers:** pixelate, blur or a solid block, with strength from 1 to 10.
+- **Faces:** find and cover every face in one click.
+- **Movement:** track something automatically, drag by hand while the video plays, or set points.
+- **Saving:** trim the ends and make an MP4 with the sound kept.
 
 To hide something private, use a high strength or a block, and play the saved video through before you share it.
 
@@ -31,16 +33,17 @@ Use a current version of Chrome or Edge. Opening `index.html` directly won't wor
 
 The app is plain files with no build step, so any web host works. On GitHub: Settings, Pages, "Deploy from a branch", `main` and `/ (root)`.
 
-Visitors' videos stay on their own devices. The `server` files and `start.bat` are only for running it on your computer.
-
 ## Files
 
 - `index.html`: page layout and styles
 - `app.js`: the app: preview, timeline, objects, covers, movement, saving
 - `tracker.js`: follows an object from frame to frame
-- `lib/`: Mediabunny 1.66.7 (MPL-2.0), which reads and writes video files
+- `faces.js`: finds faces, in a background worker
+- `lib/`: Mediabunny 1.66.7 (MPL-2.0), which reads and writes video files, and the YuNet face model (BSD 3-Clause)
+- `fonts/`: the fonts, with their licenses
 - `sample.mp4`: the clip it opens with
 - `server.js`, `server.py`, `start.bat`: run it on localhost
 
-Videos are never uploaded. The last one you opened is kept in your browser so you can carry on later.
-Only the fonts come from the internet (Google Fonts); offline, the text uses a system font instead.
+## Privacy
+
+Everything runs in your browser. Videos are never uploaded, and the page is set so the browser blocks it from contacting any other site. The last video you opened is kept in your own browser so you can carry on later.
