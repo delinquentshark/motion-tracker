@@ -22,11 +22,18 @@ Motion Tracker takes the edits people make most and gives each one a short, obvi
 | **Picture** | Your own images, arrows, circles, boxes and emoji, still or following something. |
 | **Hide** | Pixelate, blur or block out anything that moves. Cover every face in one click, one bar per person, or hide everything *except* one thing. |
 | **Zoom** | Move in on something and stay with it. |
-| **Sound** | Set the volume, or slide it while the video plays to record the changes. Mute or bleep a part. Split the sound from the video. |
+| **Clip** | Add more videos and photos, and put them in any order. |
+| **Sound** | Set the volume, or slide it while the video plays to record the changes. Mute or bleep a part. Split the sound from the video. Add your own music or recording. |
 | **Captions** | Turn speech into captions in 19 languages, or type them. |
 | **Crop** | Crop, resize, straighten, turn and mirror right on the video. 9:16, 4:5, 1:1, 16:9 or free. Effects stay where they belong. |
 
-The timeline has three parts: **video**, **sound** and **effects**. Trim, split, move and delete pieces of video right there, and the effects on them go along. Zoom in for precise edits.
+The timeline is grouped by what you're editing:
+
+- **Video**: your clips, each in its own color. Trim, split, move and delete them. The effects on a clip go along with it.
+- **Audio**: every sound on its own row. A clip's sound follows the clip until you split it off. It keeps the clip's color, so you can always see where it came from. Mutes, bleeps and volume changes hang from the sound they change and move with it.
+- **Visual**: text, pictures, covers, zooms and captions. The columns behind them show which clip each one belongs to.
+
+Your own audio can play together with the video's sound, lower it, or replace it for as long as it plays. Zoom in for precise edits.
 
 Everything snaps. Drag the end of anything and it catches on the playhead, on scene changes and on the ends of other pieces, always to the exact frame. Small marks above the video show where the scenes change. Click an end once to bring it straight to the playhead.
 
@@ -50,7 +57,8 @@ Photo editing, built on the same tools and the same way of working.
 10. To cut, move the playhead and press the **scissors**. They split everything there, or only the rows you tick on the left, or only what's selected. Click a piece of video to trim, move or delete it.
 11. To join two neighbors on a row, click one and press **Merge**. A space between them is filled in.
 12. To cover just one scene, select the cover and press **Fit it to this scene**.
-13. Press **Save video**.
+13. To build a compilation, press the **+** next to Video and pick more videos or photos. Drag a clip along the film to move it.
+14. Press **Save video**.
 
 Hiding something private? Use **Block** or a high strength, then watch the saved video through before you share it. Tracking and face finding can miss things.
 
@@ -91,6 +99,7 @@ The app is plain files with no build step, so any web host works. On GitHub: Set
 
 - `index.html`: page layout and styles
 - `app.js`: the app: preview, timeline, objects, sound, captions, saving
+- `player.js`: plays several clips as one video
 - `tracker.js`: follows an object from frame to frame, and finds it again after a scene cut
 - `faces.js`: finds faces, in a background worker
 - `people.js`: works out which faces are the same person, and finds a face again after it's lost
