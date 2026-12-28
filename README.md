@@ -20,7 +20,7 @@ Motion Tracker takes the edits people make most and gives each one a short, obvi
 | --- | --- |
 | **Text** | Labels that follow what they point at. 19 fonts, ready-made styles, outlines, shadows, glow. |
 | **Picture** | Your own images, arrows, circles, boxes and emoji, still or following something. |
-| **Hide** | Pixelate, blur or block out anything that moves. Cover every face in one click, or hide everything *except* one thing. |
+| **Hide** | Pixelate, blur or block out anything that moves. Cover every face in one click, one bar per person, or hide everything *except* one thing. |
 | **Zoom** | Move in on something and stay with it. |
 | **Mute** | Silence or bleep part of the sound. |
 | **Captions** | Turn speech into captions in 19 languages, or type them. |
@@ -39,7 +39,8 @@ Photo editing, built on the same tools and the same way of working.
 3. Choose what goes on it, **on it** or **near it**, and press **Track it**.
 4. Move to where it should stop and press **End here**, next to the playhead.
 5. To change its angle, size or style partway, pause there and adjust it.
-6. Press **Save video**.
+6. If the thing goes out of sight, that part of the bar is striped. Click the stripes to track it there, or keep it on.
+7. Press **Save video**.
 
 Hiding something private? Use **Block** or a high strength, then watch the saved video through before you share it. Tracking and face finding can miss things.
 
@@ -78,6 +79,7 @@ The app is plain files with no build step, so any web host works. On GitHub: Set
 - `app.js`: the app: preview, timeline, objects, sound, captions, saving
 - `tracker.js`: follows an object from frame to frame, and finds it again after a scene cut
 - `faces.js`: finds faces, in a background worker
+- `people.js`: works out which faces are the same person, and finds a face again after it's lost
 - `speech/`: turns speech into text, in a background worker (about 90 MB, loaded only when captions are used)
 - `lib/`: reads and writes video files, and the face model
 - `fonts/`: the fonts, with their licenses

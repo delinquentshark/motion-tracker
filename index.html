@@ -182,6 +182,8 @@ body.held #now{background:var(--mark);color:#1b0c00;cursor:grabbing}
 .grip[data-e=from]{right:100%;border-radius:7px 0 0 7px}.grip[data-e=to]{left:100%;border-radius:0 7px 7px 0}
 .marks,.cuts{position:absolute;inset:0;pointer-events:none}
 .cuts b{position:absolute;top:0;height:30px}.cuts b.alt{background:#ffffff24}.lane:not(.on) .cuts b.alt{background:light-dark(#0000001a,#ffffff1f)}.cuts b.now{box-shadow:inset 0 0 0 2px #fff;border-radius:4px}
+.cuts .gap{position:absolute;top:0;height:30px;quotes:none;box-sizing:border-box;pointer-events:auto;cursor:pointer;border:1.5px dashed color-mix(in srgb,var(--c) 80%,var(--ink));border-radius:5px;background:repeating-linear-gradient(135deg,var(--card) 0 5px,color-mix(in srgb,var(--c) 30%,var(--card)) 5px 9px);transition:box-shadow .25s var(--out),filter .2s var(--out)}
+.on .cuts .gap{border-color:#fff}.cuts .gap:hover{filter:brightness(1.12)}.cuts .gap.now{box-shadow:0 0 0 2px var(--mark)}.cuts .gap.kept{border:0;border-radius:0;background:radial-gradient(circle,#ffffffb0 1.3px,transparent 1.6px) 0 3px/8px 8px}.lane:not(.on) .gap.kept{background-image:radial-gradient(circle,color-mix(in srgb,var(--c) 70%,transparent) 1.3px,transparent 1.6px)}
 .cuts .pt{position:absolute;top:0;width:2px;height:30px;margin-left:-1px;background:#fff}.lane:not(.on) .pt{background:var(--c)}
 .on .pt{pointer-events:auto;cursor:ew-resize;touch-action:none}.on .pt::before{content:"";position:absolute;inset:0 -9px}.on .pt::after{content:"";position:absolute;left:-4px;top:-4px;width:10px;height:10px;border-radius:3px;transform:rotate(45deg);background:#fff;box-shadow:0 0 0 1.5px var(--c)}
 .pulling .cuts b.now{box-shadow:inset 0 0 0 2px var(--mark)}.pulling .span{opacity:.75}
@@ -485,6 +487,7 @@ select{appearance:none;padding-right:34px;background:var(--wash) url("data:image
 </dialog>
 
 <script src="tracker.js"></script>
+<script src="people.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
