@@ -859,12 +859,12 @@ function draw() {
   outlines = drawAll(octx, w, h, T, src, src?.videoWidth || src?.width, src?.videoHeight || src?.height, d => (armed && boxy() && d === doc ? { x: frameBox().x, y: frameBox().y, s: mend ? mend.w / doc.box.w : zoom() } : null));
   box = outlines.get(doc) || null;
   const k = landing(still && !tool && (doc.kind !== 'none' || picking) ? doc.id + (doc.aim && armed ? 'f' : '') : '');
-  if (box && armed && label(doc) && still) tie(frameBox(), w, h, k);
+  if (box && armed && label(doc) && still && !outside(box) && !outside(framePx())) tie(frameBox(), w, h, k);
   if (box && still && !tool && !(armed && boxy())) {
     outline(box, k);
-    const c = cornerSpot(box, w, h); knob(c.x, c.y, '#fff');
+    if (!outside(box)) { const c = cornerSpot(box, w, h); knob(c.x, c.y, '#fff'); }
   }
-  if (box && still && !tool && (phase === 'idle' || phase === 'armed') && doc.kind !== 'zoom') spinner(box, w, h);
+  if (box && still && !tool && (phase === 'idle' || phase === 'armed') && doc.kind !== 'zoom' && !outside(box)) spinner(box, w, h);
   let b = null;
   if (armed) b = frameBox();
   else if (doc.mode === 'follow' && doc.seen.length && still && !boxy() && T <= doc.seen[doc.seen.length - 1].t + 0.05) { const s = between(doc.seen, T); b = { x: s.x, y: s.y, w: doc.box.w * s.s, h: doc.box.h * s.s }; }
@@ -881,7 +881,7 @@ function draw() {
     const p = textAt(T), z = doc.grow ? p.s : 1; off = boxy() ? { x: p.x * w, y: p.y * h, w: doc.box.w * w * z, h: doc.box.h * h * z, rot: doc.rot } : { x: p.x * w, y: p.y * h, w: 0.24 * w, h: 0.12 * h, rot: doc.rot };
     octx.save(); octx.globalAlpha = 0.6; octx.setLineDash([4, 6]); outline(off); octx.restore();
   }
-  placeTools(box || off, still && phase === 'idle' && !tool && !hold, w, h);
+  placeTools(box || off, still && phase === 'idle' && !tool && !hold, w, h); const away1 = strays(); if (away1 !== strayed) { strayed = away1; queueMicrotask(ui); }
 }
 const plainBox = () => { const h = clamp(0.16 * W / H, 0.1, 0.3); return { w: h * H / W, h }; };
 function penBox() { // a drag gives its own size, a click gives the usual one
@@ -1005,7 +1005,7 @@ function target(b, w, h, active, land = 1, d = doc) {
   path(); octx.lineWidth = 5; octx.strokeStyle = '#17191e80'; octx.stroke();
   path(); octx.lineWidth = 3; octx.strokeStyle = ink; octx.stroke();
   octx.restore();
-  if (active) { if (frameTurnable()) spinner({ x: b.x * w, y: b.y * h, w: bw, h: bh, rot: frameRot() }, w, h, true); const c = frameSpot(w, h); knob(c.x, c.y, ink); }
+  if (active && !outside(framePx())) { if (frameTurnable()) spinner({ x: b.x * w, y: b.y * h, w: bw, h: bh, rot: frameRot() }, w, h, true); const c = frameSpot(w, h); knob(c.x, c.y, ink); }
 }
 
 function trail(w, h) {
@@ -1074,13 +1074,13 @@ function hit(p) {
   const armed = armedBox() && (shown(T) || !!mend), b = frameBox(), near = (q, r = reach) => Math.hypot(p.px - q.x, p.py - q.y) < r;
   const inside = o => { if (!o) return false; const q = into(o, p.px, p.py); return Math.abs(q.x) < Math.max(18, o.w / 2 + 5) && Math.abs(q.y) < Math.max(18, o.h / 2 + 5); };
   const calm = phase === 'idle' || phase === 'armed';
-  if (calm && box && doc.kind !== 'zoom' && near(spinSpot(box, w, h), 17)) return 'turn';
+  if (calm && box && doc.kind !== 'zoom' && !outside(box) && near(spinSpot(box, w, h), 17)) return 'turn';
   const f = { x: b.x * w, y: b.y * h, w: b.w * w, h: b.h * h, rot: frameRot() };
-  if (armed && near(frameSpot(w, h))) return 'boxsize';
-  if ((shown(T) || mend) && frameTurnable() && near(frameSpin(w, h), 17)) return 'boxturn';
+  const lost = outside(f); if (armed && !lost && near(frameSpot(w, h))) return 'boxsize';
+  if ((shown(T) || mend) && frameTurnable() && !lost && near(frameSpin(w, h), 17)) return 'boxturn';
   if (mend && inside(f)) return 'box';
   if (box && !(armed && boxy())) {
-    if (calm && near(cornerSpot(box, w, h))) return 'size';
+    if (calm && !outside(box) && near(cornerSpot(box, w, h))) return 'size';
     if (inside(box)) return 'item';
   }
   if (armed && inside(f)) return 'box';
@@ -1092,8 +1092,25 @@ function hit(p) {
   if (open4pick()) return 'pen';
   return null;
 }
+function keepIn(x, y, hw = 12 - RIM, hh = 12 - RIM) { // the nearest spot in the part of the picture you can see. hw, hh = how much room to leave on each side
+  const f = toFit({ x: x * vw(), y: y * vh() }), a = RIM + hw, b = RIM + hh, q = toPic(a * 2 > C.fw ? C.fw / 2 : clamp(f.x, a, C.fw - a), b * 2 > C.fh ? C.fh / 2 : clamp(f.y, b, C.fh - b)); return { x: clamp(q.px / vw(), 0, 1), y: clamp(q.py / vh(), 0, 1) };
+}
+function outside(o) { // not a bit of it is in view
+  const seen1 = q => { const f = toFit(q); return f.x > 0 && f.x < C.fw && f.y > 0 && f.y < C.fh; }, m = toPic(C.fw / 2, C.fh / 2), i = into(o, m.px, m.py); if (seen1(o) || (Math.abs(i.x) < o.w / 2 && Math.abs(i.y) < o.h / 2)) return false;
+  for (let k = -1; k <= 1.001; k += 1 / 12) if ([[k, -1], [k, 1], [-1, k], [1, k]].some(([x, y]) => seen1(from(o, x * o.w / 2, y * o.h / 2)))) return false; return true;
+}
+const framePx = () => { const b = frameBox(); return { x: b.x * vw(), y: b.y * vh(), w: b.w * vw(), h: b.h * vh(), rot: frameRot() }; };
+function strays() { // which of the selected object's parts can't be seen right now: itself, the frame it's to follow
+  if (!video.paused || phase !== 'idle' || tool || hold || mend || sizing || doc.kind === 'none' || placeless() || !box || !shown(T)) return ''; const q = textAt(T);
+  return (outside(box) && outside({ ...box, x: q.x * vw(), y: q.y * vh() }) ? 'o' : '') + (armedBox() && !boxy() && !aiming() && outside(framePx()) ? 'f' : '');
+}
+function bringBack() {
+  const s = strays(); if (!s) return; lastKey = ''; commit(); const fits = (o, x, y) => { const a = around({ ...o, rot: (o.rot || 0) + C.ang }); return keepIn(x, y, a.w / 2, a.h / 2); };
+  if (s.includes('o')) { const q = textAt(T), k = fits(box, q.x, q.y); moveText(k.x, k.y); } if (s.includes('f')) Object.assign(doc.box, fits(framePx(), doc.box.x, doc.box.y)); touched(); ui();
+}
+let strayed = '';
 function moveText(x, y, key) { // x, y = where the object's middle should be right now
-  x = clamp(x, 0, 1); y = clamp(y, 0, 1); // never let it get lost off the edge
+  ({ x, y } = keepIn(x, y)); // never let it get lost off the edge of what you can see
   if (key !== undefined) commit(key);
   if (doc.mode === 'points') {
     const i = near(), p = { t: T, x, y, s: 1 };
@@ -1141,12 +1158,12 @@ over.addEventListener('pointermove', e => {
     if (h === 'pen' && e.pointerType !== 'touch' && (video.paused || !open4pick())) { pen = { x0: p.x, y0: p.y, x1: p.x, y1: p.y }; draw(); } else if (pen || was !== hovered) { pen = null; draw(); }
     over.style.cursor = !h ? '' : h === 'pen' ? 'crosshair' : typeof h === 'object' ? 'pointer' : h === 'turn' || h === 'boxturn' ? 'grab' : h === 'size' && box ? sizeCursor(box, cornerSpot(box, vw(), vh())) : h === 'boxsize' ? sizeCursor({ x: frameBox().x * vw(), y: frameBox().y * vh(), w: frameBox().w * vw(), h: frameBox().h * vh(), rot: frameRot() }, frameSpot(vw(), vh())) : phase === 'armed' ? 'grab' : 'move'; return;
   }
-  if (phase === 'recording') { finger = { x: p.x + hold.dx, y: p.y + hold.dy }; return; }
+  if (phase === 'recording') { finger = keepIn(p.x + hold.dx, p.y + hold.dy); return; }
   if (phase === 'armed' && hold.what === 'item') return;
   if (!hold.moved) { if (Math.hypot(p.px - hold.x, p.py - hold.y) < 3) return; hold.moved = true; if (hold.loose) { startFix(); hold.what = 'box'; } if (mend && /^box/.test(hold.what)) mend.moved = true; else { lastKey = ''; commit(); } }
   const b = mend && /^box/.test(hold.what) ? mend : doc.box, w = vw(), h = vh();
   if (hold.what === 'item') moveText(p.x + hold.dx, p.y + hold.dy);
-  if (hold.what === 'box') { b.x = clamp(p.x + hold.dx, 0, 1); b.y = clamp(p.y + hold.dy, 0, 1); if (!mend) follower(); }
+  if (hold.what === 'box') { Object.assign(b, keepIn(p.x + hold.dx, p.y + hold.dy)); if (!mend) follower(); }
   const resize = (cx, cy, z, rot = doc.rot) => { const q = into({ x: cx * w, y: cy * h, rot }, p.px, p.py); b.w = clamp((Math.abs(q.x) + hold.ox) * 2 / w / z, 16 / w, 1.2); b.h = clamp((Math.abs(q.y) + hold.oy) * 2 / h / z, 16 / h, 1.2); };
   const spun = (cx, cy) => { let a = hold.rot + (Math.atan2(p.py - cy, p.px - cx) - hold.a) * 180 / Math.PI; a = ((a + 180) % 360 + 360) % 360 - 180; const k = Math.round(a / 45) * 45; return Math.abs(a - k) < 4 ? (k === -180 ? 180 : k) : Math.round(a); };
   if (hold.what === 'turn') { doc.rot = spun(box.x, box.y); showTurn(); }
@@ -1452,6 +1469,7 @@ function guide() {
   if (phase === 'idle' && !tool && !picking && (boxing || marked.size)) { const n = marked.size; return [n ? `${n === 1 ? 'One effect is' : n + ' effects are'} highlighted.` : 'Drag a box over the effects you want to highlight.', [...(n ? [B('Delete all highlighted', dropMarked, 1)] : []), B('Cancel', () => { marked.clear(); boxing = false; ui(); })]]; }
   if (ticked().length && phase === 'idle' && !tool && !picking && !(mend?.g && doc.kind !== 'none')) { const m = mergePlan(), n = ticks.size; return [`${n === 1 ? 'One row' : n + ' rows'} ticked. Split ${n === 1 ? 'it' : 'them'} at the line${m ? ', or merge the pieces' : ''}.`, [B('Split', () => split()), ...(m ? [B('Merge', merge)] : []), ...(n === 1 ? [B('Rename', () => { const r = ticked()[0], e = [...$('glAll').querySelectorAll('.gl,.gr')].find(q => q.dataset.row === r); if (e) rename(r, e); })] : []), B('Untick', () => { ticks.clear(); ui(); })]]; }
   { const f = phase === 'idle' && !tool && !picking && ((picked() && isClip(picked())) || (doc.kind !== 'none' && !placeless())) && hiddenBy(); if (f) return [`${clipName(homeOf(f.a))} is in front here, so this won’t show.`, [B('Bring this row to the front', () => { const r = clipOf(T).row, l = groups().filter(q => q !== r); commit(); l.splice(l.findIndex(isVideo), 0, r); proj.order = l; clearRows(); touched(); ui(); toast('That row is in front now.', true); }, 1), B('See the front', () => { pick(-1); ui(); })]]; }
+  { const s = strays(), own = s && (!doc.seen.length || boxy() === false) && (!doc.pts.length || doc.mode === 'points'); if (s) return own ? [s === 'f' ? 'What it should follow is outside the picture.' : `The ${noun()} is outside the picture.`, [B('Bring it back', bringBack, 1)]] : [`The ${noun()} is outside the picture at this moment.`, []]; }
   if (doc.kind === 'none' && fader) return ['Recording the volume. Slide it up and down as it plays.', []];
   if (doc.kind === 'none' && picked()) {
     const p = picked(), m = homeOf(p.c.a), own = p.row === 's' && added(p.c), hush = hushedWhole(p), mute = B(hush ? 'Unmute it' : 'Mute it', muteClip);
