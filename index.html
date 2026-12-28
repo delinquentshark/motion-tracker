@@ -80,7 +80,11 @@ button{cursor:pointer;border:0;background:none;padding:0}
   <symbol id="i-snip" viewBox="0 0 20 20"><circle cx="5" cy="5.200" r="2.400"/><circle cx="5" cy="14.800" r="2.400"/><path d="M7 6.600 17 15M7 13.400 17 5"/></symbol>
   <symbol id="i-merge" viewBox="0 0 20 20"><path d="M2.500 10h5M5.300 7.200 8.100 10l-2.800 2.800M17.500 10h-5M14.700 7.200 11.900 10l2.800 2.800M10 3.500v13"/></symbol>
   <symbol id="i-lens" viewBox="0 0 20 20"><circle cx="8.700" cy="8.700" r="5.200"/><path d="m12.600 12.600 4.200 4.200"/></symbol>
-  <symbol id="i-bin" viewBox="0 0 20 20"><path d="M3.5 5.5h13M8 5.5V3.5h4v2M5.5 5.5l.7 11h7.600l.7-11M8.5 8.5v5M11.5 8.5v5"/></symbol>
+  <symbol id="i-tick" viewBox="0 0 20 20"><path d="m4.500 10.500 3.700 3.700 7.300-8.200"/></symbol>
+<symbol id="i-drop" viewBox="0 0 20 20"><path d="m11.500 5.500 3 3M4 16l.6-2.900 6.400-6.400 2.300 2.300-6.400 6.400L4 16ZM12.400 6.600l1.500-1.500a1.600 1.600 0 0 1 2.300 2.300l-1.500 1.500"/></symbol>
+<symbol id="i-play" viewBox="0 0 20 20"><path fill="currentColor" d="M7 4.800v10.400l8.200-5.200L7 4.800Z"/></symbol>
+<symbol id="i-pause" viewBox="0 0 20 20"><path d="M7.200 5v10M12.800 5v10" stroke-width="2.600"/></symbol>
+<symbol id="i-bin" viewBox="0 0 20 20"><path d="M3.5 5.5h13M8 5.5V3.5h4v2M5.5 5.5l.7 11h7.600l.7-11M8.5 8.5v5M11.5 8.5v5"/></symbol>
 </svg>
 <canvas id="glow" width="24" height="14" aria-hidden="true"></canvas>
 <div id="app">
@@ -156,8 +160,8 @@ body.over #stage::after{content:"Drop your video here";position:absolute;inset:0
   </div>
   <div id="tools" class="card" hidden role="toolbar" aria-label="Selected object">
     <div id="tip" hidden><b>What should it follow?</b><small>Click it in the video</small></div><button class="btn go" id="under" hidden>What’s behind it</button><button id="goTool" class="btn go"></button>
-    <button id="dupe" aria-label="Make a copy" title="Make a copy"><svg class="ic"><use href="#i-copy"/></svg></button>
-    <button id="bin" title="Delete"><svg class="ic"><use href="#i-bin"/></svg></button>
+    <button id="dupe" aria-label="Make a copy" data-tip="Make a copy"><svg class="ic"><use href="#i-copy"/></svg></button>
+    <button id="bin" data-tip="Delete"><svg class="ic"><use href="#i-bin"/></svg></button>
   </div>
   <div id="drop" hidden><b id="dropTitle">Open a video to start</b><p id="dropText">Drop a file here or choose one. It stays on your device.</p><button class="btn go" id="open2">Open video</button></div>
   <div id="toast" role="status" hidden></div>
@@ -214,7 +218,7 @@ body.held #now{background:var(--mark);color:#1b0c00;cursor:grabbing}
 .vgrp .film{border-radius:9px;background:color-mix(in srgb,var(--soft) 9%,var(--card))}#addrow{display:flex;gap:8px;height:30px}#addrow button{display:flex;align-items:center;gap:5px;padding:0 13px 0 9px;height:28px;border-radius:14px;border:1px dashed var(--line);font-size:12.500px;font-weight:600;color:var(--soft)}#addrow button:hover{color:var(--ink);background:var(--wash)}#addrow .ic{width:14px;height:14px}
 .clip>.lbin{position:absolute;right:4px;top:4px;width:26px;height:26px;border-radius:50%;z-index:3;color:#fff;background:#14161cb8;pointer-events:auto;cursor:pointer}.clip>.lbin:hover{background:#c4232f}.clip>.lbin .ic{width:14px;height:14px}.sound1 .clip>.lbin{color:var(--ink);background:color-mix(in srgb,var(--card) 82%,transparent)}.sound1 .clip>.lbin:hover{background:#c4232f;color:#fff}.film .tag{max-width:calc(100% - 42px)}
 .tag span{font-weight:500;margin-left:5px}.gl small{display:flex;align-items:center;gap:4px;margin-top:2px;line-height:14px}.gl small u{flex:none;text-decoration:none;font-size:10.5px;font-weight:700;line-height:14px;padding:0 4px;border-radius:4px;background:var(--k);color:var(--card)}.gl small q{quotes:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.gl small s{text-decoration:none;flex:none}
-.ga .gl small{max-width:calc(100% - 22px)}.ga:hover .gl small,.ga:focus-within .gl small,.ga:hover .ttl em,.ga:focus-within .ttl em{max-width:calc(100% - 50px)}.ga:hover .ttl em,.ga:focus-within .ttl em{max-width:calc(100% - 74px)}
+.ga .gl small{max-width:calc(100% - 22px)}.ga:hover .gl small,.ga:focus-within .gl small,.ga:hover .ttl em,.ga:focus-within .ttl em{max-width:calc(100% - 50px)}
 /* picking up a piece */
 #lift{position:fixed;z-index:40;pointer-events:none;border-radius:9px;box-shadow:0 0 0 2px var(--mark),0 16px 34px #0008;transform:scale(1.03) rotate(-.7deg);animation:lift .22s var(--spring)}@keyframes lift{from{transform:none;box-shadow:0 0 0 2px var(--mark)}}.clip.gone{opacity:.28}.lifting,.lifting *{cursor:grabbing!important;user-select:none}
 #slot,#slotrow{position:absolute;pointer-events:none;border-radius:8px;z-index:6;background:color-mix(in srgb,var(--k) 38%,transparent);box-shadow:inset 0 0 0 2px var(--k)}#slot{top:0;bottom:0}#slotrow{height:8px;border-radius:4px;background:var(--mark);box-shadow:0 0 10px var(--mark)}.film.home{box-shadow:0 0 0 3px var(--mark);border-radius:8px}
@@ -222,9 +226,9 @@ body.held #now{background:var(--mark);color:#1b0c00;cursor:grabbing}
 #box{position:fixed;z-index:39;pointer-events:none;border:1.5px solid var(--pick);background:color-mix(in srgb,var(--pick) 16%,transparent);border-radius:6px}.lane.marked .span{outline:2.5px solid var(--mark);outline-offset:-1px;filter:brightness(1.12)}.marking .fx .lane:not(.marked),.marking .kid:not(.marked){opacity:.45}#hist #boxSel[aria-pressed=true]{background:var(--blue);color:#fff}#dropMarks{display:flex;align-items:center;justify-content:center;gap:8px;background:#c4232f!important;color:#fff}#dropMarks .ic{width:16px;height:16px}
 #namer{position:fixed;z-index:45;display:flex;align-items:center;gap:8px;padding:8px 8px 8px 12px;width:300px;background:var(--card)}#namer[hidden]{display:none}#newName{flex:1;height:34px;border-radius:9px;border:1px solid var(--line);background:var(--wash);padding:0 10px;font-size:14px}#namer .btn{min-height:34px;padding:0 13px}
 .band{position:absolute;left:0;right:0;bottom:0;height:4px;background:var(--k);pointer-events:none}.tag{position:absolute;left:5px;top:5px;padding:0 7px;height:18px;line-height:18px;border-radius:6px;background:var(--k);color:var(--card);font-size:11.500px;font-weight:650;max-width:calc(100% - 10px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none}
-.clip.kin{box-shadow:inset 0 0 0 2.500px var(--k)!important}.fxwrap{position:relative}.cols{position:absolute;inset:-6px 0 0;pointer-events:none}.cols i{position:absolute;top:0;bottom:0;background:color-mix(in srgb,var(--k) 15%,transparent);border:solid color-mix(in srgb,var(--k) 55%,transparent);border-width:0 1px}.fx.some .lane:not(.kin):not(.on){opacity:.38}.fx .lane{transition:opacity .2s var(--out)}
+.clip.kin{box-shadow:inset 0 0 0 2.500px var(--k)!important}.fxwrap{position:relative}.lcols{position:absolute;inset:-6px 0 0;pointer-events:none}.lcols i{position:absolute;top:0;bottom:0;background:color-mix(in srgb,var(--k) 15%,transparent);border:solid color-mix(in srgb,var(--k) 55%,transparent);border-width:0 1px}.fx.some .lane:not(.kin):not(.on){opacity:.38}.fx .lane{transition:opacity .2s var(--out)}
 .ga{position:relative}.ga .gl{height:36px;cursor:grab;touch-action:none}.ga.vg .gl{height:var(--film,52px)}.gl span{flex:1}.gl small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ttl{display:flex;align-items:center;gap:5px;font-weight:650}.ttl em{font-style:normal;overflow:hidden;text-overflow:ellipsis}.ttl .ic{width:14px;height:14px;color:var(--k,var(--soft))}.gr{cursor:grab;touch-action:none}
-.plus,.pen{position:absolute;right:3px;top:5px;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;color:var(--ink)}.plus:hover,.pen:hover{background:var(--line)}.plus .ic{width:16px;height:16px}.pen{right:28px;opacity:0;transition:opacity .15s}.pen .ic{width:14px;height:14px}.ga:hover .pen,.pen:focus-visible{opacity:1}.ga:hover .ttl em{max-width:calc(100% - 62px)}.ttl em{max-width:calc(100% - 40px)}.ga:not(.vg) small{max-width:calc(100% - 22px)}
+.plus,.pen{position:absolute;right:3px;top:5px;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;color:var(--ink)}.plus:hover,.pen:hover{background:var(--line)}.plus .ic{width:16px;height:16px}.pen{right:28px;opacity:0;transition:opacity .15s}.pen .ic{width:14px;height:14px}.ga:hover .pen,.pen:focus-visible{opacity:1}.ttl em{max-width:calc(100% - 40px)}.ga:not(.vg) small{max-width:calc(100% - 22px)}
 .gk{height:calc(var(--lines)*24px);display:flex;align-items:flex-start;gap:5px;padding:3px 0 0 11px;font-size:12px;font-weight:600;color:var(--soft);overflow:hidden;white-space:nowrap}.gk .ic{width:13px;height:13px;flex:none;margin-top:1px}
 .gfx{display:grid;grid-template-columns:22px minmax(0,1fr);gap:4px;margin-top:6px}.nest{color:var(--soft);padding:7px 0 0 5px}.nest .ic{width:15px;height:15px}.gr .ic{width:15px;height:15px;flex:none;color:color-mix(in srgb,var(--c) 72%,var(--ink))}.gfx .gr:last-child{margin:0}.gnone{height:36px}#glBox{flex:1;padding-bottom:36px}
 #onWhat{display:flex;align-items:center;gap:7px;margin:0 0 4px 2px;font-size:13px;color:var(--soft)}#onWhat i{width:11px;height:11px;border-radius:4px;background:var(--k);flex:none}#onWhat span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -281,7 +285,7 @@ body.held #head{background:var(--mark)}body.held #head::after{cursor:grabbing}
       <button id="back" aria-label="Back one frame"><svg class="ic"><path d="M14 5v10l-6.5-5zM5 5v10" fill="currentColor"/></svg></button>
       <button id="fwd" aria-label="Forward one frame"><svg class="ic"><path d="M6 5v10l6.5-5zM15 5v10" fill="currentColor"/></svg></button>
       <div id="clock"></div>
-      <button id="ear" aria-label="Listening volume" title="Listening volume" aria-expanded="false" aria-controls="earBox"><svg class="ic"><use href="#i-loud"/></svg></button>
+      <button id="ear" aria-label="Listening volume" data-tip="Listening volume" aria-expanded="false" aria-controls="earBox"><svg class="ic"><use href="#i-loud"/></svg></button>
       <div id="earBox" class="card" hidden><input type="range" id="loud" min="0" max="1" step="0.01" aria-label="Listening volume"><small>Only what you hear. The video keeps its own volume.</small></div>
     </div>
     <div id="coach" aria-label="Next step">
@@ -290,18 +294,18 @@ body.held #head{background:var(--mark)}body.held #head::after{cursor:grabbing}
       <div id="acts"></div>
     </div>
     <div id="hist">
-      <button id="boxSel" aria-pressed="false" aria-label="Highlight several effects" title="Highlight several effects: drag a box around them"><svg class="ic"><use href="#i-box"/></svg></button>
-      <button id="undo" aria-label="Undo" title="Undo (Ctrl+Z)"><svg class="ic"><path d="M7.5 4 4 7.5 7.5 11M4.5 7.500h7a4.2 4.2 0 0 1 0 8.500H8"/></svg></button>
-      <button id="redo" aria-label="Redo" title="Redo (Ctrl+Y)"><svg class="ic"><path d="M12.5 4 16 7.5 12.5 11M15.5 7.500h-7a4.2 4.2 0 0 0 0 8.500H12"/></svg></button>
+      <button id="boxSel" aria-pressed="false" aria-label="Highlight several effects" data-tip="Highlight several effects: drag a box around them"><svg class="ic"><use href="#i-box"/></svg></button>
+      <button id="undo" aria-label="Undo" data-tip="Undo (Ctrl+Z)"><svg class="ic"><path d="M7.5 4 4 7.5 7.5 11M4.5 7.500h7a4.2 4.2 0 0 1 0 8.500H8"/></svg></button>
+      <button id="redo" aria-label="Redo" data-tip="Redo (Ctrl+Y)"><svg class="ic"><path d="M12.5 4 16 7.5 12.5 11M15.5 7.500h-7a4.2 4.2 0 0 0 0 8.500H12"/></svg></button>
     </div>
   </div>
   <div id="tlwrap">
     <div id="gut">
-      <div id="tlzoom" role="group" aria-label="Timeline zoom"><button id="zOut" aria-label="Zoom the timeline out" title="Zoom out to see more (-)"><svg class="ic"><path d="M5 10h10"/></svg></button><button id="zSay" title="Zoom the timeline in, or back out to the whole video"><svg class="ic"><use href="#i-lens"/></svg><span>Zoom</span></button><button id="zIn" aria-label="Zoom the timeline in" title="Zoom in for precise edits (+)"><svg class="ic"><path d="M5 10h10M10 5v10"/></svg></button></div>
+      <div id="tlzoom" role="group" aria-label="Timeline zoom"><button id="zOut" aria-label="Zoom the timeline out" data-tip="Zoom out to see more (-)"><svg class="ic"><path d="M5 10h10"/></svg></button><button id="zSay" data-tip="Zoom the timeline in, or back out to the whole video"><svg class="ic"><use href="#i-lens"/></svg><span>Zoom</span></button><button id="zIn" aria-label="Zoom the timeline in" data-tip="Zoom in for precise edits (+)"><svg class="ic"><path d="M5 10h10M10 5v10"/></svg></button></div>
       <div id="glBox"><div id="glAll"><div id="glGroups"></div></div></div>
     </div>
     <div id="tl"><div id="tlin">
-      <div id="ruler"><div id="flag"><button class="here" id="hereA" title="Start at this moment (I)">Start<span class="w"> here</span></button><div id="now"></div><button class="here" id="hereB" title="End at this moment (O)">End<span class="w"> here</span></button><div id="snip"><button id="split"><svg class="ic"><use href="#i-snip"/></svg><span class="w">Split all</span></button><button id="splitAll" title="Split everything at the line">all</button></div><button id="merge" hidden><svg class="ic"><use href="#i-merge"/></svg><span class="w">Merge</span></button></div><div id="scenes"></div></div>
+      <div id="ruler"><div id="flag"><button class="here" id="hereA" data-tip="Start at this moment (I)">Start<span class="w"> here</span></button><div id="now"></div><button class="here" id="hereB" data-tip="End at this moment (O)">End<span class="w"> here</span></button><div id="snip"><button id="split"><svg class="ic"><use href="#i-snip"/></svg><span class="w">Split all</span></button><button id="splitAll" data-tip="Split everything at the line">all</button></div><button id="merge" hidden><svg class="ic"><use href="#i-merge"/></svg><span class="w">Merge</span></button></div><div id="scenes"></div></div>
       <div id="lanes"><div id="groups"></div><div id="slotrow" hidden></div><div id="addrow"><button data-new="clip"><svg class="ic"><use href="#i-plus"/></svg>Video row</button><button data-new="audio"><svg class="ic"><use href="#i-plus"/></svg>Audio row</button></div><div id="slot" hidden></div></div>
       <div id="snapline" hidden></div><div id="snipline"></div>
       <div id="head" role="slider" tabindex="0" aria-label="Position in the video" aria-valuemin="0"></div>
@@ -365,15 +369,32 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:3px}input[type=color]::-
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}#allFaces,#partBtns .btn{background:var(--wash);padding-inline:8px}#allFaces:hover,#partBtns .btn:hover{background:var(--line)}#allFaces{width:100%;margin-top:8px}
 #clear,#fitScene{background:var(--wash);width:100%;margin-top:8px}#clear:hover:not(:disabled),#fitScene:hover{background:var(--line)}
 @media(min-width:640px) and (max-width:899px){#props{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}#panel section{margin-top:8px}}
+.ga:hover .ttl em,.ga:focus-within .ttl em{max-width:calc(100% - 66px)}
+/* what floats: hints, lists, colors, messages. One glass look for all of them */
+.float,#menu,#namer,#toast{color:var(--ink);background:color-mix(in srgb,var(--card) 78%,transparent);border:1px solid var(--edge);box-shadow:inset 0 1px 0 var(--rim),0 12px 34px #0000003d;-webkit-backdrop-filter:blur(24px) saturate(1.7);backdrop-filter:blur(24px) saturate(1.7)}
+.float{position:fixed;z-index:60;border-radius:16px}@media (prefers-reduced-transparency:reduce){.float,#menu,#namer,#toast{background:var(--card)}}
+.tipcard{max-width:min(280px,calc(100vw - 16px));padding:7px 12px 8px;border-radius:13px;font-size:13px;line-height:1.35;font-weight:500;pointer-events:none;overflow-wrap:anywhere}.tipcard b{display:block;font-weight:650}.tipcard .soft{color:var(--soft)}.tipcard kbd{display:inline-block;margin-left:7px;padding:0 6px;border-radius:6px;background:var(--wash);box-shadow:inset 0 0 0 1px var(--line);font:600 12px/18px Onest,system-ui,sans-serif;color:var(--soft)}
+[data-tip]{-webkit-touch-callout:none}@media (pointer:coarse){button[data-tip]{user-select:none;-webkit-user-select:none}}
+.pick{display:block;position:relative;cursor:pointer}.pick select{pointer-events:none}.pick:hover select{background-color:var(--line)}
+#pickCard{padding:5px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}#pickCard::-webkit-scrollbar{display:none}#pickCard button{display:flex;align-items:center;gap:8px;width:100%;min-height:38px;padding:0 10px 0 12px;border-radius:11px;text-align:left;font-size:15px}#pickCard span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.5}#pickCard .ic{width:16px;height:16px;color:var(--pick);opacity:0}#pickCard [aria-selected=true]{font-weight:650}#pickCard [aria-selected=true] .ic{opacity:1}#pickCard button:focus{outline:0;background:var(--wash)}#pickCard button:disabled{opacity:.4}
+#inkCard{width:252px;padding:12px;display:grid;gap:10px}.sv{position:relative;height:138px;border-radius:11px;cursor:crosshair;touch-action:none;background:linear-gradient(to top,#000,transparent),linear-gradient(to right,#fff,var(--h))}.sv i{position:absolute;width:20px;height:20px;margin:-10px;border-radius:50%;background:var(--now);border:3px solid #fff;box-shadow:0 0 0 1px #0004,0 1px 5px #0007;pointer-events:none}
+#inkHue{height:20px;--t:linear-gradient(to right,#f00,#ff0 17%,#0f0 33%,#0ff 50%,#00f 67%,#f0f 83%,#f00) center/100% 10px no-repeat}#inkHue::-webkit-slider-runnable-track{border-radius:10px}.inks{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;justify-items:center}.inks button{width:28px;height:28px;border-radius:50%;background:var(--c);box-shadow:inset 0 0 0 1px #8886}.inks button[aria-pressed=true]{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--pick)}
+.hexrow{display:grid;grid-template-columns:86px 1fr;gap:8px}.hexrow input{border:1px solid transparent;border-radius:11px;background:var(--wash);padding:0 9px;height:38px;font-size:14px;font-variant-numeric:tabular-nums}.hexrow input:focus{outline:0;border-color:var(--pick)}.hexrow .btn{min-height:38px;padding:0 10px;font-size:13.500px;display:flex;align-items:center;justify-content:center;gap:5px;background:var(--wash)}.hexrow .ic{width:16px;height:16px}
+body.dropping #over{cursor:crosshair!important}#toast button{color:var(--pick)}
+#rbox{position:relative;margin-bottom:16px}#rbox:has(video[hidden]){display:none}#result{margin:0!important;cursor:pointer}#rctl{position:absolute;z-index:1;left:8px;right:8px;bottom:8px;display:flex;align-items:center;gap:8px;padding:3px 14px 3px 4px;border-radius:20px}#rplay{width:34px;height:34px;flex:none;border-radius:50%;display:grid;place-items:center}#rplay:hover{background:var(--wash)}#rnow{flex:none;font-size:12.500px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.nm.bare span,.nm.bare em{display:none}#toast.low{top:auto;bottom:12px;transform-origin:50% 100%}#panel #text{resize:none;field-sizing:content;height:auto;min-height:64px;max-height:180px}#panel,#capList{scrollbar-width:thin;scrollbar-color:var(--line) transparent}#panel .top h2{flex:1}@media (max-width:380px){#acts .btn{padding:0 4px;font-size:13px}}
+/* narrow windows: the video keeps a useful size and the page scrolls instead */
+@media (max-width:899px){#app{--see:clamp(210px,33vh,420px);--bar:calc(265px + clamp(0px,calc(var(--rows,0px) - 66px),150px));grid-template-rows:52px minmax(var(--see),1fr) 58px var(--bar) minmax(240px,28%);min-height:calc(400px + var(--see) + var(--bar))}}@media (max-width:560px){#app{--bar:calc(289px + clamp(0px,calc(var(--rows,0px) - 66px),150px))}}
+@media (min-width:640px) and (max-width:899px){#panel #props section{border-top:0;padding-top:0;margin-top:8px}}
 </style>
 <aside id="panel" class="card">
-  <div class="top"><button id="allObj" aria-label="All objects"><svg class="ic"><path d="M12 4.5 6.5 10l5.5 5.5"/></svg></button><svg class="ic" id="kindIcon"><use href="#i-text"/></svg><h2 id="kindName">Text</h2><button id="wipe" hidden>Delete all</button><button id="dup" aria-label="Make a copy" title="Make a copy"><svg class="ic"><use href="#i-copy"/></svg></button><button id="del" aria-label="Delete this object"><svg class="ic"><use href="#i-bin"/></svg></button></div>
+  <div class="top"><button id="allObj" aria-label="All objects"><svg class="ic"><path d="M12 4.5 6.5 10l5.5 5.5"/></svg></button><svg class="ic" id="kindIcon"><use href="#i-text"/></svg><h2 id="kindName">Text</h2><button id="wipe" hidden>Delete all</button><button id="dup" aria-label="Make a copy" data-tip="Make a copy"><svg class="ic"><use href="#i-copy"/></svg></button><button id="del" aria-label="Delete this object"><svg class="ic"><use href="#i-bin"/></svg></button></div>
   <div id="none" hidden><ol id="hint"><li>Pause where you want something to begin.</li><li>Click the thing in the video, or draw a box around it.</li><li>Choose what goes on it and press Track it.</li><li>Move on and press End here to turn it off.</li></ol><ul id="list"></ul>
     <section id="shapeSec" hidden><h3>Video shape</h3>
       <div class="seg" id="shape9"><button data-v="0"><i style="aspect-ratio:1.25"></i>Same</button><button data-v="0.5625"><i style="aspect-ratio:.5625"></i>9:16</button><button data-v="0.8"><i style="aspect-ratio:.8"></i>4:5</button><button data-v="1"><i style="aspect-ratio:1"></i>1:1</button><button data-v="1.7777778"><i style="aspect-ratio:1.78"></i>16:9</button><button data-v="-1"><i style="aspect-ratio:1.3;border-style:dashed"></i>Free</button></div>
       <div class="row" id="rowFit"><span>Fit</span><div class="seg" id="fitSeg"><button data-v="fill">Fill it</button><button data-v="fit">Show it all</button></div></div>
       <div class="row" id="rowBacks"><span>Bars</span><div class="seg" id="backs"><button data-v="black">Black</button><button data-v="blur">Blurred</button></div></div>
-      <div class="row val"><label for="tilt">Straighten</label><input type="range" id="tilt" min="-45" max="45" step="0.1"><button class="num" title="Set to 0"></button></div>
+      <div class="row val"><label for="tilt">Straighten</label><input type="range" id="tilt" min="-45" max="45" step="0.1"><button class="num" data-tip="Set to 0"></button></div>
       <div id="turns" role="group" aria-label="Turn and flip"><button id="turnL"><svg class="ic"><use href="#i-turn"/></svg>Left</button><button id="turnR"><svg class="ic" style="scale:-1 1"><use href="#i-turn"/></svg>Right</button><button id="flipH"><svg class="ic"><use href="#i-flip"/></svg>Mirror</button><button id="flipV"><svg class="ic" style="rotate:90deg"><use href="#i-flip"/></svg>Flip</button></div>
       <div class="row" id="rowKeep"><label for="keepOn">Keep in view</label><select id="keepOn"></select></div>
       <p class="note" id="cropSay"></p><button class="btn" id="cropReset">Start over</button></section>
@@ -495,7 +516,7 @@ dialog h2{margin:0 0 6px;font-size:21px;font-weight:700;line-height:1.2}dialog p
 <dialog id="dlg" aria-labelledby="dt">
   <h2 id="dt"></h2><p id="dp"></p>
   <div id="ebar"><i></i></div>
-  <video id="result" controls playsinline hidden></video>
+  <div id="rbox"><video id="result" playsinline hidden></video><div id="rctl" class="float"><button id="rplay" aria-label="Play"><svg class="ic"><use href="#i-play"/></svg></button><input type="range" id="rbar" min="0" max="1000" step="1" value="0" aria-label="Position"><span id="rnow"></span></div></div>
   <div class="foot"><button class="btn" id="dclose">Cancel</button><button class="btn go" id="dsave" hidden>Download</button></div>
 </dialog>
 

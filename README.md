@@ -66,6 +66,8 @@ Picture-in-picture, and photo editing, built on the same tools and the same way 
 14. To delete several effects at once, press the **dashed square** by the undo button, draw a box around them and press **Delete all highlighted**. Everything on the timeline also has its own trash icon.
 15. Press **Save video**.
 
+Not sure what a button does? Rest the mouse on it, or hold it with a finger.
+
 Hiding something private? Use **Block** or a high strength, then watch the saved video through before you share it. Tracking and face finding can miss things.
 
 ---

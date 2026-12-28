@@ -927,6 +927,9 @@ function putOn(kind, pic) {
   touched(); learn(); ui();
 }
 // The toolbar stays inside the picture too, wherever it covers the least: handles first, then the object.
+function dodge() { // a message never covers the toolbar: it goes to the bottom of the picture instead
+  const t = $('toast'), l = $('tools'); if (t.hidden) return; const a = l.hidden ? null : (l.style.translate.match(/[-\d.]+/g) || []).map(Number), y = a ? (a[1] ?? 1e9) : 1e9; t.classList.toggle('low', y < t.offsetHeight + 20);
+}
 function placeTools(o, on, w, h) {
   w = C.fw; h = C.fh; const el = $('tools'), go = coach.acts?.find(a => a.go) || coach.acts?.[0], b = $('goTool'); el.hidden = !on || !o;
   if (el.hidden) return document.body.classList.remove('near');
@@ -944,13 +947,19 @@ function placeTools(o, on, w, h) {
     for (const q of dots) if (q.x > l - 15 && q.x < l + tw + 15 && q.y > t - 15 && q.y < t + th + 15) n += 5;
     if (!best || n < best.n - 1e-9) best = { n, l, t };
   }
-  el.style.translate = `${Math.round(f.offsetLeft + best.l)}px ${Math.round(f.offsetTop + best.t)}px`;
+  el.style.translate = `${Math.round(f.offsetLeft + best.l)}px ${Math.round(f.offsetTop + best.t)}px`; dodge();
 }
 // Handles never leave the picture. The corner one uses whichever corner is in view, or slides along the edge if none is.
-const RIM = 13, inView = (q, r = RIM) => { const v = seen4(); return q.x >= v.x0 + r && q.x <= v.x1 - r && q.y >= v.y0 + r && q.y <= v.y1 - r; }, pull = (q, r = RIM) => { const v = seen4(); return { x: clamp(q.x, v.x0 + r, Math.max(v.x0 + r, v.x1 - r)), y: clamp(q.y, v.y0 + r, Math.max(v.y0 + r, v.y1 - r)) }; };
+const RIM = 13, inView = (q, r = RIM) => { const f = toFit(q); return f.x >= r && f.x <= C.fw - r && f.y >= r && f.y <= C.fh - r; }, pull = (q, r = RIM) => { const f = toFit(q), p = toPic(clamp(f.x, r, Math.max(r, C.fw - r)), clamp(f.y, r, Math.max(r, C.fh - r))); return { x: p.px, y: p.py }; };
 function cornerSpot(o, w, h, gap = 4) {
   const c = [[1, 1], [-1, 1], [1, -1], [-1, -1]].map(([i, j]) => from(o, i * (o.w / 2 + gap), j * (o.h / 2 + gap)));
-  return c.find(q => inView(q)) || pull(c[0]);
+  const seen1 = c.find(q => inView(q)); if (seen1) return seen1;
+  const a = o.w / 2 + gap, b = o.h / 2 + gap; let best = null; for (let i = 0; i <= 48; i++) { const k = i / 24 - 1; for (const [x, y] of [[k * a, b], [a, k * b], [k * a, -b], [-a, k * b]]) { const q = from(o, x, y), n = Math.min(...c.map((z, j) => Math.hypot(z.x - q.x, z.y - q.y) + j * 6)); if (inView(q) && (!best || n < best.n)) best = { q, n }; } } // no corner in sight: the visible bit of its outline that's nearest to one
+  if (best) return best.q; const f = toFit(c[0]), k = toPic(f.x > C.fw / 2 ? 1e6 : -1e6, f.y > C.fh / 2 ? 1e6 : -1e6); return pull({ x: k.px, y: k.py }); // it covers the whole screen: the corner of the screen
+}
+function sizeCursor(o, q) { // points the way the handle pulls, as it looks on the screen: turned object, tilted picture or not
+  const a = into(o, q.x, q.y), x = Math.abs(a.x) / (o.w / 2 + 4), y = Math.abs(a.y) / (o.h / 2 + 4), p0 = toFit(from(o, 0, 0)), p1 = toFit(from(o, y > 0.97 && x < 0.9 ? 0 : 20 * Math.sign(a.x), x > 0.97 && y < 0.9 ? 0 : 20 * Math.sign(a.y)));
+  return ['ew', 'nwse', 'ns', 'nesw'][((Math.round(Math.atan2(p1.y - p0.y, p1.x - p0.x) / (Math.PI / 4)) % 4) + 4) % 4] + '-resize';
 }
 const frameSpot = (w, h) => { const b = frameBox(); return cornerSpot({ x: b.x * w, y: b.y * h, w: b.w * w, h: b.h * h, rot: frameRot() }, w, h, 0); };
 // Where the orange turning handle goes, for objects whose tracking frame is separate from them.
@@ -979,10 +988,11 @@ function spinner(o, w, h, orange) {
   const q = orange ? frameSpin(w, h) : spinSpot(o, w, h), me = hold?.what === (orange ? 'boxturn' : 'turn'), a = into(o, q.x, q.y), k = Math.min(1, (Math.abs(a.x) > Math.abs(a.y) ? o.w : o.h) / 2 / (Math.hypot(a.x, a.y) || 1)), e = from(o, a.x * k, a.y * k);
   octx.save();
   octx.beginPath(); octx.moveTo(e.x, e.y); octx.lineTo(q.x, q.y); octx.lineWidth = 1.5; octx.strokeStyle = orange ? bright(doc) : '#fff'; octx.stroke();
+  octx.translate(q.x, q.y); octx.rotate(-rad(C.ang)); octx.translate(-q.x, -q.y); // the handle itself stays level
   octx.beginPath(); octx.arc(q.x, q.y, 12, 0, 7); octx.fillStyle = me || orange ? bright(doc) : '#fff'; octx.fill(); octx.lineWidth = 2; octx.strokeStyle = '#10142b'; octx.stroke();
   octx.beginPath(); octx.arc(q.x, q.y, 5.5, -2.4, 2.2); octx.lineWidth = 1.8; octx.lineCap = 'round'; octx.stroke();
   octx.beginPath(); octx.moveTo(q.x - 7.6, q.y - 5.6); octx.lineTo(q.x - 3.4, q.y - 6.6); octx.lineTo(q.x - 3.6, q.y - 1.6); octx.closePath(); octx.fillStyle = '#10142b'; octx.fill();
-  if (me) { octx.font = '600 14px Onest, system-ui, sans-serif'; octx.textAlign = 'center'; const t = Math.round(orange ? doc.box.rot || 0 : doc.rot) + '°', ty = q.y > 48 ? q.y - 24 : q.y + 32, tx = clamp(q.x, 30, w - 30); octx.fillStyle = '#17191ee6'; octx.beginPath(); octx.roundRect(tx - 26, ty - 15, 52, 22, 11); octx.fill(); octx.fillStyle = '#fff'; octx.fillText(t, tx, ty + 1); }
+  if (me) { octx.font = '600 14px Onest, system-ui, sans-serif'; octx.textAlign = 'center'; const t = Math.round(orange ? doc.box.rot || 0 : doc.rot) + '°', f = toFit(q), ty = f.y > 48 ? q.y - 24 : q.y + 32, tx = q.x + clamp(f.x, 30, C.fw - 30) - f.x; octx.fillStyle = '#17191ee6'; octx.beginPath(); octx.roundRect(tx - 26, ty - 15, 52, 22, 11); octx.fill(); octx.fillStyle = '#fff'; octx.fillText(t, tx, ty + 1); }
   octx.restore();
 }
 function knob(x, y, c) { octx.beginPath(); octx.arc(x, y, 7, 0, 7); octx.fillStyle = c; octx.fill(); octx.lineWidth = 2; octx.strokeStyle = '#10142b'; octx.stroke(); }
@@ -1129,7 +1139,7 @@ over.addEventListener('pointermove', e => {
   if (!hold) {
     const h = ready && hit(p), was = hovered; hovered = h && typeof h === 'object' ? h : null;
     if (h === 'pen' && e.pointerType !== 'touch' && (video.paused || !open4pick())) { pen = { x0: p.x, y0: p.y, x1: p.x, y1: p.y }; draw(); } else if (pen || was !== hovered) { pen = null; draw(); }
-    over.style.cursor = !h ? '' : h === 'pen' ? 'crosshair' : typeof h === 'object' ? 'pointer' : h === 'turn' || h === 'boxturn' ? 'grab' : h.endsWith('size') ? 'nwse-resize' : phase === 'armed' ? 'grab' : 'move'; return;
+    over.style.cursor = !h ? '' : h === 'pen' ? 'crosshair' : typeof h === 'object' ? 'pointer' : h === 'turn' || h === 'boxturn' ? 'grab' : h === 'size' && box ? sizeCursor(box, cornerSpot(box, vw(), vh())) : h === 'boxsize' ? sizeCursor({ x: frameBox().x * vw(), y: frameBox().y * vh(), w: frameBox().w * vw(), h: frameBox().h * vh(), rot: frameRot() }, frameSpot(vw(), vh())) : phase === 'armed' ? 'grab' : 'move'; return;
   }
   if (phase === 'recording') { finger = { x: p.x + hold.dx, y: p.y + hold.dy }; return; }
   if (phase === 'armed' && hold.what === 'item') return;
@@ -1513,7 +1523,7 @@ function toast(msg, undo, act) {
   $('toast').textContent = msg; $('toast').hidden = false;
   if (undo) { const b = document.createElement('button'); b.textContent = 'Undo'; b.onclick = () => { $('toast').hidden = true; travel(past, future); }; $('toast').append(b); }
   if (act) { const b = document.createElement('button'); b.textContent = act[0]; b.onclick = () => { $('toast').hidden = true; act[1](); }; $('toast').append(b); }
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => ($('toast').hidden = true), act ? 9000 : 6000); }
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => ($('toast').hidden = true), act ? 9000 : 6000); dodge(); }
 
 /* ---------- Timeline ---------- */
 const ICON = { play: '<svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M5 2.500v15L17.500 10z"/></svg>', pause: '<svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M4 3h4.500v14H4zM11.500 3H16v14h-4.500z"/></svg>' };
@@ -1580,7 +1590,7 @@ function slid(p, q) { // how well one small picture lines up with the next when 
   }
   return best;
 }
-function sceneMarks() { const l = scenes.filter(t => clipAt(t) >= 0 && uOf(t) > 0.02), key = l.map(pc).join(); if ($('scenes').dataset.k === key) return; $('scenes').dataset.k = key; $('scenes').innerHTML = l.map(t => `<i data-t="${t}" style="left:${pc(t)}" title="Scene change. Click to go there."></i>`).join(''); }
+function sceneMarks() { const l = scenes.filter(t => clipAt(t) >= 0 && uOf(t) > 0.02), key = l.map(pc).join(); if ($('scenes').dataset.k === key) return; $('scenes').dataset.k = key; $('scenes').innerHTML = l.map(t => `<i data-t="${t}" style="left:${pc(t)}" data-tip="Scene change. Click to go there."></i>`).join(''); }
 // Edges jump to what's near: the line, scene changes, and the ends of everything else. Then to the exact frame.
 let stuck = null;
 function snapTo(t, also = 0, skip = doc) { // also = the length of what's moving, so either end can catch
@@ -1848,7 +1858,7 @@ let flagKey = '', flagW = [0, 0, 0];
 function flag() { // the time label rides on the playhead, with the two buttons beside it
   const f = $('flag'), v = $('tl'), off = Math.max(0, v.scrollLeft - 14), w = Math.min(inner(), v.clientWidth - 14), x = uOf(T) * S() - off, on = ready && !busyNow() && phase === 'idle' && !writing && (doc.kind !== 'captions' || lineSel >= 0);
   $('hereA').hidden = $('hereB').hidden = !on; f.style.visibility = x < -20 || x > w + 20 ? 'hidden' : ''; const can = ready && !busyNow() && phase === 'idle' && !writing, how = scope1(), m = can && mergePlan();
-  $('snip').hidden = !can; $('splitAll').hidden = how === 'all' && !picked(); const other = how === 'all' ? 'this' : 'all'; if ($('splitAll').textContent !== other) { $('splitAll').textContent = other; $('splitAll').title = how === 'all' ? 'Split only the selected piece' : 'Split everything at the line'; } const sw = how === 'all' ? 'Split all' : how === 'rows' ? `Split ${ticks.size} row${ticks.size > 1 ? 's' : ''}` : 'Split this'; if ($('split').lastElementChild.textContent !== sw) $('split').lastElementChild.textContent = sw; $('split').title = `${how === 'all' ? 'Split everything at the line' : how === 'rows' ? 'Split the ticked rows at the line' : `Split ${title(doc)} at the line`} (S)`; $('merge').hidden = !m; if (m) $('merge').title = m.rows ? 'Merge the pieces on the ticked rows (M)' : m.clip ? 'Merge with the piece next to it (M)' : `Merge ${title(m.A)} and ${title(m.B)} into one (M)`;
+  $('snip').hidden = !can; $('splitAll').hidden = how === 'all' && !picked(); const other = how === 'all' ? 'this' : 'all'; if ($('splitAll').textContent !== other) { $('splitAll').textContent = other; $('splitAll').dataset.tip = how === 'all' ? 'Split only the selected piece' : 'Split everything at the line'; } const sw = how === 'all' ? 'Split all' : how === 'rows' ? `Split ${ticks.size} row${ticks.size > 1 ? 's' : ''}` : 'Split this'; if ($('split').lastElementChild.textContent !== sw) $('split').lastElementChild.textContent = sw; $('split').dataset.tip = `${how === 'all' ? 'Split everything at the line' : how === 'rows' ? 'Split the ticked rows at the line' : `Split ${title(doc)} at the line`} (S)`; $('merge').hidden = !m; if (m) $('merge').dataset.tip = m.rows ? 'Merge the pieces on the ticked rows (M)' : m.clip ? 'Merge with the piece next to it (M)' : `Merge ${title(m.A)} and ${title(m.B)} into one (M)`;
   const wd = id => ($(id).hidden ? 0 : $(id).offsetWidth + 4), key = [w | 0, on, can, !!m, sw, other, $('splitAll').hidden, $('now').textContent.length].join();
   if (key !== flagKey) { flagKey = key; for (const k of [0, 1, 2, 3]) { f.dataset.fit = k; flagW = [wd('hereA'), wd('hereB') + wd('snip') + wd('merge'), $('now').offsetWidth]; if (flagW[0] + flagW[1] + flagW[2] <= w + 24) break; } } // words go first when there's little room
   const [a, b, nw] = flagW, left = x - nw / 2 + 12, right = w - x - nw / 2 + 12, side = left < a && right >= a + b ? 'L' : right < b && left >= a + b ? 'R' : '';
@@ -1878,13 +1888,13 @@ function movePart(i, t) { const lo = Math.max(doc.from, partStart(doc, i - 1)) +
 const segOn = (d, g) => (d.kind === 'captions' && g !== 'v' && !d.lines.some(l => seg(l.a, l.b, g).length) ? [] : seg(d.from, d.to, g));
 const rowsOf = g => { const m = new Map(); proj.items.forEach((d, i) => { if (d.kind === 'sound' || !(g ? segOn(d, g) : seg(d.from, d.to)).length) return; if (!m.has(d.row)) m.set(d.row, []); m.get(d.row).push(i); }); return [...m]; };
 /* The timeline is a stack of groups: a row of clips with the visual effects on it, or a row of sound with the edits that hang from it. */
-const use = n => `<svg class="ic"><use href="#i-${n}"/></svg>`, gripHtml = (e, l) => `<div class="grip" data-e="${e}" role="slider" tabindex="0" aria-label="${l}" title="Drag to trim, or click once to trim to the line"></div>`;
-const cutHtml = (what, c, u, ids) => ['a', 'b'].map(e => `<div class="cutgrip" data-e="${e}" ${ids ? `id="cut${e.toUpperCase()}"` : ''} role="slider" tabindex="0" aria-label="${what} ${e === 'a' ? 'starts' : 'ends'} at" aria-valuemin="0" aria-valuemax="${total().toFixed(1)}" aria-valuenow="${(u + (e === 'a' ? 0 : c.b - c.a)).toFixed(1)}" aria-valuetext="${clock(u + (e === 'a' ? 0 : c.b - c.a))}" title="Drag to trim, or click once to trim to the line"></div>`).join('');
+const use = n => `<svg class="ic"><use href="#i-${n}"/></svg>`, gripHtml = (e, l) => `<div class="grip" data-e="${e}" role="slider" tabindex="0" aria-label="${l}" data-tip="Drag to trim, or click once to trim to the line"></div>`;
+const cutHtml = (what, c, u, ids) => ['a', 'b'].map(e => `<div class="cutgrip" data-e="${e}" ${ids ? `id="cut${e.toUpperCase()}"` : ''} role="slider" tabindex="0" aria-label="${what} ${e === 'a' ? 'starts' : 'ends'} at" aria-valuemin="0" aria-valuemax="${total().toFixed(1)}" aria-valuenow="${(u + (e === 'a' ? 0 : c.b - c.a)).toFixed(1)}" aria-valuetext="${clock(u + (e === 'a' ? 0 : c.b - c.a))}" data-tip="Drag to trim, or click once to trim to the line"></div>`).join('');
 const packed = l => { const ends = []; for (const k of [...l].sort((a, b) => a.x - b.x)) { let i = ends.findIndex(x => x <= k.x + 1e-3); if (i < 0) i = ends.push(0) - 1; ends[i] = k.y; k.line = i; } return ends.length; }; // edits that overlap get a line each
 function filmHtml(row, p, kin) {
   const many = proj.media.length > 1, n = proj.clips.length + proj.over.length; return vclips().filter(c => c.row === row).map(q => {
     const kind = row === 'v' ? 'v' : 'o', i = listOf(kind).indexOf(q.c), m = homeOf(q.a), on = p?.row === kind && p.c.id === q.id, w = (q.b - q.a) * S();
-    return `<div class="clip k${m.hue}${on ? ' on' : ''}${kin.clips.has(q.id) ? ' kin' : ''}${n > 1 ? ' many' : ''}" data-row="${kind}" data-i="${i}" style="left:${wide(q.u)};width:${wide(q.b - q.a)}"><i class="band"></i>${many ? `<b class="tag">${codeOf(m)}${w > 130 ? `<span>${esc(m.name)}</span>` : ''}</b>` : ''}${n > 1 && w > 46 ? `<button class="lbin" aria-label="Delete ${clipName(m)}" title="Delete this clip">${use('bin')}</button>` : ''}${on || n === 1 ? cutHtml(n > 1 ? 'This clip' : 'Video', q, q.u, n === 1) : ''}</div>`;
+    return `<div class="clip k${m.hue}${on ? ' on' : ''}${kin.clips.has(q.id) ? ' kin' : ''}${n > 1 ? ' many' : ''}" data-row="${kind}" data-i="${i}" style="left:${wide(q.u)};width:${wide(q.b - q.a)}"><i class="band"></i>${many && (w > 74 || (w > 34 && w <= 46)) ? `<b class="tag" ${w <= 46 ? 'style="max-width:none"' : ''}>${codeOf(m)}${w > 130 ? `<span>${esc(m.name)}</span>` : ''}</b>` : ''}${n > 1 && w > 46 ? `<button class="lbin" aria-label="Delete ${clipName(m)}" data-tip="Delete this clip">${use('bin')}</button>` : ''}${on || n === 1 ? cutHtml(n > 1 ? 'This clip' : 'Video', q, q.u, n === 1) : ''}</div>`;
   }).join('');
 }
 function soundHtml(row, l, p, kin) {
@@ -1893,7 +1903,7 @@ function soundHtml(row, l, p, kin) {
   const cuts = kids.filter(q => q.d), vols = kids.filter(q => q.m), n1 = packed(cuts), lines = n1 + packed(vols), mixed = proj.media.length > 1, L = linked(); for (const q of vols) q.line += n1;
   const pieces = l.map(c => {
     const own = !isL(c.row) || proj.sounds.includes(c), mine = added(c), id = own ? 's' : 'l', i = own ? proj.sounds.indexOf(c) : L.findIndex(q => q.id === c.id), on = p && p.row === id && p.c.id === c.id, m = homeOf(c.a), w = (c.b - c.a) * S();
-    return `<div class="clip many k${m.hue}${on ? ' on' : ''}${kin.sounds.has(c.id) ? ' kin' : ''}" data-row="${id}" data-i="${i}" style="left:${wide(c.u)};width:${wide(c.b - c.a)}"><b class="link" title="${mine ? 'Your own sound' : own ? 'Split from ' + clipName(m) + '. The colors match' : 'Follows the video. Pick it up to split it off'}">${use(mine ? 'note' : own ? 'snip' : 'chain')}${mixed && w > 48 ? `<span>${codeOf(m)}</span>` : ''}</b>${w > 52 ? `<button class="lbin" aria-label="Delete this sound" title="${own ? 'Delete this sound' : 'Take the sound off this clip'}">${use('bin')}</button>` : ''}${on && own ? cutHtml('Sound', c, c.u) : ''}</div>`;
+    return `<div class="clip many k${m.hue}${on ? ' on' : ''}${kin.sounds.has(c.id) ? ' kin' : ''}" data-row="${id}" data-i="${i}" style="left:${wide(c.u)};width:${wide(c.b - c.a)}"><b class="link" data-tip="${mine ? 'Your own sound' : own ? 'Split from ' + clipName(m) + '. The colors match' : 'Follows the video. Pick it up to split it off'}">${use(mine ? 'note' : own ? 'snip' : 'chain')}${mixed && w > 48 ? `<span>${codeOf(m)}</span>` : ''}</b>${w > 52 ? `<button class="lbin" aria-label="Delete this sound" data-tip="${own ? 'Delete this sound' : 'Take the sound off this clip'}">${use('bin')}</button>` : ''}${on && own ? cutHtml('Sound', c, c.u) : ''}</div>`;
   }).join('');
   const chips = kids.map(q => {
     const on = q.d && q.i === proj.sel, last = q.s.length - 1, w = Math.max(...q.s.map(s => s.b - s.a)) * S(), big = q.s.reduce((a, s) => (s.b - s.a > a.b - a.a ? s : a)), what = esc(q.d ? title(q.d) : 'Volume'), say = q.d ? '' : q.m.level.pts.length ? 'changes' : Math.round(q.m.level.v * 100) + '%';
@@ -1913,20 +1923,20 @@ function lanes() {
   for (const w of [wrap, gut]) for (const e of [...w.children]) if (!G.includes(e.dataset.g)) e.remove();
   G.forEach((g, at) => {
     let e = [...wrap.children].find(q => q.dataset.g === g), l = [...gut.children].find(q => q.dataset.g === g); const vid = isVideo(g), src = sourcesOf(g), name = proj.names[g], tip = esc(src.map(m => (proj.media.length > 1 ? codeOf(m) + ' ' : '') + m.name).join('\n') + '\nDrag to move this row. Double-click to rename it.');
-    if (!e) { e = document.createElement('div'); e.className = 'grp ' + (vid ? 'vgrp' : 'agrp'); e.dataset.g = g; if (vid) e.innerHTML = `<div class="film"><canvas class="strip" ${g === 'v' ? 'id="strip"' : ''}></canvas><div class="clips"></div></div><div class="fxwrap"><div class="cols"></div><div class="fx"></div></div>`; fresh1 = true; }
+    if (!e) { e = document.createElement('div'); e.className = 'grp ' + (vid ? 'vgrp' : 'agrp'); e.dataset.g = g; if (vid) e.innerHTML = `<div class="film"><canvas class="strip" ${g === 'v' ? 'id="strip"' : ''}></canvas><div class="clips"></div></div><div class="fxwrap"><div class="lcols"></div><div class="fx"></div></div>`; fresh1 = true; }
     if (!l) { l = document.createElement('div'); l.dataset.g = g; }
     if (wrap.children[at] !== e) wrap.insertBefore(e, wrap.children[at] || null); if (gut.children[at] !== l) gut.insertBefore(l, gut.children[at] || null);
     let under = '', lines = 0; const fx = vid ? rowsOf(g) : [];
     if (vid) {
-      const n = proj.clips.length + proj.over.length; put1(e.querySelector('.clips'), 'k1', filmHtml(g, p, kin)); put1(e.querySelector('.cols'), 'k1', n > 1 ? vclips().filter(c => c.row === g).map(c => `<i class="k${homeOf(c.a).hue}" style="left:${wide(c.u)};width:${wide(c.b - c.a)}"></i>`).join('') : '');
+      const n = proj.clips.length + proj.over.length; put1(e.querySelector('.clips'), 'k1', filmHtml(g, p, kin)); put1(e.querySelector('.lcols'), 'k1', n > 1 ? vclips().filter(c => c.row === g).map(c => `<i class="k${homeOf(c.a).hue}" style="left:${wide(c.u)};width:${wide(c.b - c.a)}"></i>`).join('') : '');
       const empty = none && g === 'v', f = e.querySelector('.fx'), key = fx.map(([r, l]) => r + l.map(i => proj.items[i].id + tone(proj.items[i]) + proj.items[i].kind + proj.items[i].invert + (i === proj.sel) + segOn(proj.items[i], g).length).join()).join('|') + proj.items.length;
       if (f.k2 !== key) { f.k2 = key; f.innerHTML = fx.map(([r, l]) => `<div class="track" data-row="${r}">${l.map(i => barHtml(i, segOn(proj.items[i], g))).join('')}</div>`).join('') || (empty ? '<p>Text, pictures, covers and zooms go here.</p>' : ''); fresh1 = true; }
       f.classList.toggle('some', kin.items.size > 0 || !!(p && isClip(p) && n > 1)); e.querySelector('.fxwrap').hidden = !fx.length && !empty; e.querySelector('.film').classList.toggle('ticked', on1.includes(g)); tall += 60 + (fx.length || +empty) * 34;
-      under = fx.length ? `<div class="gfx" title="Visual effects on this row"><div class="nest">${use('nest')}</div><div>${fx.map(([r, l]) => { const d = proj.items[l[0]]; return `<button class="gr ${tone(d)}" data-row="${r}" aria-pressed="${on1.includes(r)}" title="Tick to split or merge just this row. Drag to move it. Double-click to rename it"><i></i>${use(d.invert ? 'focus' : d.kind)}<span>${esc(title(d))}</span><b>${l.length > 1 ? l.length : ''}</b></button>`; }).join('')}</div></div>` : empty ? '<div class="gnone"></div>' : '';
+      under = fx.length ? `<div class="gfx" data-tip="Visual effects on this row"><div class="nest">${use('nest')}</div><div>${fx.map(([r, l]) => { const d = proj.items[l[0]]; return `<button class="gr ${tone(d)}" data-row="${r}" aria-pressed="${on1.includes(r)}" data-tip="Tick to split or merge just this row. Drag to move it. Double-click to rename it"><i></i>${use(d.invert ? 'focus' : d.kind)}<span>${esc(title(d))}</span><b>${l.length > 1 ? l.length : ''}</b></button>`; }).join('')}</div></div>` : empty ? '<div class="gnone"></div>' : '';
     } else { const s = soundHtml(g, rows.find(r => r[0] === g)[1], p, kin); lines = s.lines; put1(e, 'k1', s.html); e.firstElementChild.classList.toggle('ticked', on1.includes(g)); tall += 42 + lines * 24; under = lines ? `<div class="gk" style="--lines:${lines}">${use('nest')}<span>Sound effects</span></div>` : ''; }
     // files by the same short names the pieces carry: V1, V2 for pictures, A1 for sounds
     const code = m => (proj.media.length > 1 ? `<u class="k${m.hue}">${codeOf(m)}</u>` : ''), rest = n => (src.length > n ? `<s>+${src.length - n}</s>` : ''), small = vid ? src.slice(0, 2).map((m, i) => `<small>${code(m)}<q>${esc(m.name)}</q>${i ? rest(2) : ''}</small>`).join('') : src.length === 1 ? `<small>${code(src[0])}<q>${esc(src[0].name)}</q></small>` : `<small>${src.slice(0, 4).map(code).join('')}${rest(4)}</small>`; l.className = 'gg k' + homeOf(piecesOn(g).sort((a, b) => a.u - b.u)[0]?.a ?? 0).hue;
-    put1(l, 'k1', `<div class="ga${vid ? ' vg' : ''}"><button class="gl" ${g === 'v' ? 'id="glV"' : ''} data-row="${esc(g)}" aria-pressed="${on1.includes(g)}" title="${tip}"><i></i><span><b class="ttl">${use(vid ? 'clip' : 'loud')}<em>${esc(name || nameOfRow(g))}</em></b>${small}</span></button><button class="pen" data-pen="${esc(g)}" aria-label="Rename this row" title="Rename this row">${use('pen')}</button><button class="plus" data-plus="${esc(g)}" aria-label="${vid ? 'Add a video or photo to this row' : 'Add sound to this row'}" title="${vid ? 'Add a video or photo to this row' : 'Add sound to this row'}">${use('plus')}</button></div>${under}`);
+    put1(l, 'k1', `<div class="ga${vid ? ' vg' : ''}"><button class="gl" ${g === 'v' ? 'id="glV"' : ''} data-row="${esc(g)}" aria-pressed="${on1.includes(g)}" data-tip="${tip}"><i></i><span><b class="ttl">${use(vid ? 'clip' : 'loud')}<em>${esc(name || nameOfRow(g))}</em></b>${small}</span></button><button class="pen" data-pen="${esc(g)}" aria-label="Rename this row" data-tip="Rename this row">${use('pen')}</button><button class="plus" data-plus="${esc(g)}" aria-label="${vid ? 'Add a video or photo to this row' : 'Add sound to this row'}" data-tip="${vid ? 'Add a video or photo to this row' : 'Add sound to this row'}">${use('plus')}</button></div>${under}`);
   });
   const need = tall - 58 + 36; if ($('app').dataset.need !== String(need)) { $('app').dataset.need = need; $('app').style.setProperty('--rows', need + 'px'); }
   $('glAll').style.translate = `0 ${-$('lanes').scrollTop}px`; for (const t of wrap.querySelectorAll('.track')) t.classList.toggle('ticked', on1.includes(t.dataset.row)); sceneMarks();
@@ -1937,8 +1947,8 @@ function lanes() {
     const nm = l.querySelector('.nm'), bin = l.querySelector('.lbin'); nm.querySelector('span').textContent = title(d); nm.querySelector('em').textContent = status(d); bin.setAttribute('aria-label', 'Delete ' + title(d));
     // the name keeps to a clear stretch of the bar, the bin to its end
     const off = placeless(d) ? [] : [...offGaps(d).map(g => [g[0], g[1]]), ...mates(d).filter(o => o.from > d.from && o.to < d.to).map(o => [o.from, o.to]), ...guesses(d).map(h => [h.a, h.b])], free = without(d.from, d.to, off).flatMap(([a, b]) => seg(a, b, g)), end = p.reduce((a, q) => (q.u + q.b - q.a > a.u + a.b - a.a ? q : a)), endU = end.u + end.b - end.a;
-    const v0 = Z > 1 ? ($('tl').scrollLeft - 8) / W1 : 0, v1 = Z > 1 ? v0 + $('tl').clientWidth / W1 : 1e9; let best = null; for (const q of free.length ? free : p) { const x = Math.max(q.u, Math.min(v0, q.u + q.b - q.a)), y = Math.min(q.u + q.b - q.a, Math.max(v1, q.u)), w = (y - x) * W1 - (q.u + q.b - q.a > endU - 1e-3 && y > endU - 32 / W1 ? 32 : 0); if (!best || (w > best.w && best.w < 170)) best = { u: x, w }; } // in the part you can see, when zoomed in
-    const tight = (end.b - end.a) * W1 < 66; bin.style.display = tight ? 'none' : ''; bin.style.left = `calc(${wide(endU)} - 32px)`; bin.classList.toggle('over', guesses(d).some(h => h.b > d.to - 4 / W1)); const w = tight && best.w < 40 ? best.w + 32 : best.w; nm.style.left = wide(best.u); nm.style.width = Math.max(0, w) + 'px'; nm.classList.toggle('tiny', w < 40); nm.classList.toggle('short', w < 120);
+    const v0 = Z > 1 ? ($('tl').scrollLeft - 8) / W1 : 0, v1 = Z > 1 ? v0 + $('tl').clientWidth / W1 : 1e9; let best = null; for (const q of free.length ? free : p) { const x = Math.max(q.u, Math.min(v0, q.u + q.b - q.a)), y = Math.min(q.u + q.b - q.a, Math.max(v1, q.u)), w = (y - x) * W1 - (q.u + q.b - q.a > endU - 1e-3 && y > endU - 38 / W1 ? 38 : 0); if (!best || (w > best.w && best.w < 170)) best = { u: x, w }; } // in the part you can see, when zoomed in
+    const tight = (end.b - end.a) * W1 < 66; bin.style.display = tight ? 'none' : ''; bin.style.left = `calc(${wide(endU)} - 32px)`; bin.classList.toggle('over', guesses(d).some(h => h.b > d.to - 4 / W1)); const w = tight && best.w < 40 ? best.w + 32 : best.w; nm.style.left = wide(best.u); nm.style.width = Math.max(0, w) + 'px'; nm.classList.toggle('tiny', w < 40); nm.classList.toggle('bare', w < 66); nm.classList.toggle('short', w < 120);
     drawCuts(l.querySelector('.cuts'), d, on, g);
     for (const e of l.querySelectorAll('.grip')) { const v = uOf(d[e.dataset.e]); e.setAttribute('aria-valuemin', 0); e.setAttribute('aria-valuemax', total().toFixed(1)); e.setAttribute('aria-valuenow', v.toFixed(1)); e.setAttribute('aria-valuetext', clock(v)); }
   }
@@ -2103,7 +2113,7 @@ function drawCuts(el, d, on, g) {
   const parts = (d.parts || []).map((p, i) => ({ i, a: Math.max(d.from, partStart(d, i)), b: Math.min(d.to, partEnd(d, i)) })).filter(p => p.b > p.a + 0.01), out = [], put = (tag, a, b, attr, html = '') => { for (const s of seg(a, b, g)) out.push(`<${tag} ${attr} style="left:${wide(s.u)};width:${tag === 'q' ? `max(8px,${wide(s.b - s.a)})` : wide(s.b - s.a)}" data-a="${a}" data-b="${b}">${html}</${tag}>`); };
   parts.forEach((p, j) => put('b', p.a, p.b, `class="${j % 2 ? 'alt' : ''}${on && p.i === d.part ? ' now' : ''}"`));
   parts.slice(1).forEach((p, j) => { if (clipAt(p.a) >= 0) out.push(`<i class="pt" data-p="${p.i}" ${on ? `role="slider" tabindex="0" aria-label="Part ${j + 2} starts" aria-valuemin="0" aria-valuemax="${total().toFixed(1)}" aria-valuenow="${uOf(p.a).toFixed(1)}" aria-valuetext="${when(p.a)}"` : ''} style="left:${pc(p.a)}"></i>`); });
-  if (!placeless(d)) { for (const h of holesOf(d)) put('q', h.a, h.b, `class="gap${h.g[3]?.ok ? ' ok' : ''}${on && T >= h.a && T <= h.b ? ' now' : ''}" title="Out of sight here, so it’s off. Click to fill it in."`); for (const h of guesses(d)) put('q', h.a, h.b, `class="gap kept${on && T >= h.a && T <= h.b ? ' now' : ''}" title="No clear view here, so this part is a guess. Click it to check it, or to turn it off."`, (h.b - h.a) * S() - (h.b > d.to - 32 / S() ? 32 : 0) > 58 ? '<u>Guess</u>' : (h.b - h.a) * S() - (h.b > d.to - 32 / S() ? 32 : 0) > 16 ? '<u>?</u>' : ''); }
+  if (!placeless(d)) { for (const h of holesOf(d)) put('q', h.a, h.b, `class="gap${h.g[3]?.ok ? ' ok' : ''}${on && T >= h.a && T <= h.b ? ' now' : ''}" data-tip="Out of sight here, so it’s off. Click to fill it in."`); for (const h of guesses(d)) put('q', h.a, h.b, `class="gap kept${on && T >= h.a && T <= h.b ? ' now' : ''}" data-tip="No clear view here, so this part is a guess. Click it to check it, or to turn it off."`, (h.b - h.a) * S() - (h.b > d.to - 32 / S() ? 32 : 0) > 58 ? '<u>Guess</u>' : (h.b - h.a) * S() - (h.b > d.to - 32 / S() ? 32 : 0) > 16 ? '<u>?</u>' : ''); }
   const html = out.join(''); if (el.dataset.h === html) return; const f = el.contains(document.activeElement) ? document.activeElement.dataset.p : null; el.dataset.h = html; el.innerHTML = html; if (f != null) el.querySelector(`.pt[data-p="${f}"]`)?.focus({ preventScroll: true });
 }
 const thumbs = new Map(); let thumbJob = 0, filmAt = 0;
@@ -2739,6 +2749,94 @@ $('dsave').onclick = () => {
   a.href = $('result').src; a.download = outName(); a.click();
 };
 $('dclose').onclick = () => $('dlg').close(); $('dlg').addEventListener('close', endDialog);
+
+/* ---------- Hints, lists and colors: drawn by the app, so they look and work the same on every device ---------- */
+const make = (tag, cls, html = '') => { const e = document.createElement(tag); e.className = cls; e.innerHTML = html; return e; };
+// Puts a floating card next to something: below it, above it or beside it, always inside the window.
+function beside2(card, r, first = 'below', gap = 8) {
+  const w = card.offsetWidth, h = card.offsetHeight, W1 = innerWidth, H1 = innerHeight, m = 8, mid = r.left + r.width / 2 - w / 2, room = { below: H1 - r.bottom - gap - m >= h, above: r.top - gap - m >= h, right: W1 - r.right - gap - m >= w };
+  const side = [first, 'below', 'above', 'right'].find(s => room[s]) || (H1 - r.bottom > r.top ? 'below' : 'above'), x = side === 'right' ? r.right + gap : mid, y = side === 'right' ? r.top + r.height / 2 - h / 2 : side === 'below' ? r.bottom + gap : r.top - gap - h;
+  card.dataset.side = side; card.style.left = clamp(x, m, Math.max(m, W1 - w - m)) + 'px'; card.style.top = clamp(y, m, Math.max(m, H1 - h - m)) + 'px';
+}
+/* Hints. A mouse rests on something, the keyboard lands on it, or a finger holds it. */
+const tipCard = make('div', 'float tipcard'); tipCard.id = 'tipCard'; tipCard.hidden = true; tipCard.setAttribute('role', 'tooltip'); document.body.append(tipCard);
+let tipOn = null, tipWait = 0, tipGone = 0, tipHeld = false;
+function showTip(e) {
+  const say = e.dataset.tip; if (!say || !e.isConnected || hold || scrub || press?.lift || !$('pickCard').hidden || !$('inkCard').hidden) return; const l = say.split('\n'), key = l[l.length - 1].match(/^(.*) \((Ctrl\+.|.)\)$/), hint = key ? key[1] : l[l.length - 1];
+  tipCard.innerHTML = l.slice(0, -1).map(q => `<b>${esc(q)}</b>`).join('') + `<span class="${l.length > 1 ? 'soft' : ''}">${esc(hint)}${key ? `<kbd>${esc(key[2])}</kbd>` : ''}</span>`;
+  tipOn = e; tipCard.hidden = false; beside2(tipCard, e.getBoundingClientRect(), e.closest('#rail') ? 'right' : e.closest('#time') && !e.closest('#glAll') ? 'above' : 'below'); e.setAttribute('aria-describedby', 'tipCard'); stir(tipCard, [{ opacity: 0, scale: '.94', translate: `0 ${tipCard.dataset.side === 'above' ? 4 : -4}px` }, {}], 180);
+}
+function hideTip() { clearTimeout(tipWait); tipWait = 0; if (!tipOn) return; tipOn.removeAttribute('aria-describedby'); tipOn = null; tipCard.hidden = true; tipGone = performance.now(); }
+const tipOf = e => e.target.closest?.('[data-tip]');
+addEventListener('pointerover', e => { if (e.pointerType === 'touch') return; const q = tipOf(e); if (q === tipOn && q) return; hideTip(); if (q && !e.buttons) tipWait = setTimeout(() => showTip(q), performance.now() - tipGone < 350 ? 60 : 480); });
+addEventListener('pointerdown', e => { hideTip(); tipHeld = false; if (e.pointerType !== 'touch' || e.target.closest?.('#tl')) return; const q = tipOf(e); if (q) tipWait = setTimeout(() => { tipHeld = true; showTip(q); }, 520); }, true);
+addEventListener('pointermove', e => { if (e.pointerType === 'touch' && tipWait && !tipOn && Math.hypot(e.movementX || 0, e.movementY || 0) > 6) hideTip(); else if (tipOn && !tipOn.isConnected) hideTip(); });
+for (const n of ['pointerup', 'pointercancel']) addEventListener(n, e => { if (e.pointerType === 'touch') { clearTimeout(tipWait); tipWait = 0; if (tipHeld) setTimeout(hideTip, 1400); } });
+addEventListener('click', e => { if (tipHeld) { tipHeld = false; e.preventDefault(); e.stopPropagation(); } }, true); // holding a button explains it instead of pressing it
+addEventListener('contextmenu', e => { if (tipHeld || (tipOn && e.pointerType === 'touch')) e.preventDefault(); });
+addEventListener('focusin', e => { if (e.target.matches?.(':focus-visible') && e.target.matches('[data-tip]:not(.grip,.cutgrip)')) { hideTip(); tipWait = setTimeout(() => showTip(e.target), 480); } }); addEventListener('focusout', hideTip);
+for (const n of ['scroll', 'wheel', 'keydown', 'blur']) addEventListener(n, hideTip, { capture: true, passive: true });
+/* Lists. The real <select> stays underneath and keeps the value; this is only how it opens. */
+const pickCard = make('div', 'float'); pickCard.id = 'pickCard'; pickCard.hidden = true; pickCard.setAttribute('role', 'listbox'); document.body.append(pickCard);
+let pickFor = null, typed = '', typedAt = 0;
+function openPick(sel) {
+  if (sel.disabled) return; if (pickFor === sel) return closePick(); closePick(); closeInk(); hideTip(); pickFor = sel; const face = sel.id === 'font';
+  pickCard.innerHTML = [...sel.options].map((o, i) => `<button role="option" tabindex="-1" data-i="${i}" aria-selected="${i === sel.selectedIndex}" ${o.disabled ? 'disabled' : ''}><span ${face ? `style="font-family:'${FONTS[+o.value][1]}'"` : ''}>${esc(o.textContent)}</span>${use('tick')}</button>`).join('');
+  const r = sel.getBoundingClientRect(); pickCard.hidden = false; pickCard.style.width = Math.max(168, r.width) + 'px'; pickCard.style.maxHeight = Math.min(340, Math.max(innerHeight - r.bottom, r.top) - 20) + 'px'; beside2(pickCard, r, 'below', 6); pickCard.setAttribute('aria-label', sel.labels?.[0]?.textContent || ''); sel.setAttribute('aria-expanded', true);
+  const on = pickCard.querySelector('[aria-selected=true]') || pickCard.firstElementChild; on?.focus({ preventScroll: true }); if (on) pickCard.scrollTop = on.offsetTop - pickCard.clientHeight / 2 + 20; stir(pickCard, [{ opacity: 0, scale: '.97 .92' }, {}], 200);
+}
+function closePick(back) { if (!pickFor) return; const s = pickFor; pickFor = null; pickCard.hidden = true; s.removeAttribute('aria-expanded'); if (back) s.focus({ preventScroll: true }); }
+function takePick(i) { const s = pickFor; if (!s) return; closePick(true); if (i === s.selectedIndex) return; s.selectedIndex = i; for (const n of ['input', 'change']) s.dispatchEvent(new Event(n, { bubbles: true })); }
+pickCard.addEventListener('click', e => { const b = e.target.closest('button'); if (b) takePick(+b.dataset.i); });
+pickCard.addEventListener('pointermove', e => { const b = e.target.closest('button'); if (b && e.pointerType !== 'touch') b.focus({ preventScroll: true }); });
+pickCard.addEventListener('keydown', e => {
+  e.stopPropagation(); const l = [...pickCard.children].filter(b => !b.disabled), at = l.indexOf(document.activeElement), go = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: l.length - 1, PageDown: at + 7, PageUp: at - 7 }[e.key];
+  if (go !== undefined) { e.preventDefault(); l[clamp(go, 0, l.length - 1)]?.focus(); } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (l[at]) takePick(+l[at].dataset.i); } else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closePick(true); }
+  else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) { const now = performance.now(); typed = now - typedAt < 700 ? typed + e.key.toLowerCase() : e.key.toLowerCase(); typedAt = now; l.find(b => b.textContent.trim().toLowerCase().startsWith(typed))?.focus(); }
+});
+for (const s of document.querySelectorAll('select')) {
+  const w = make('span', 'pick'); s.replaceWith(w); w.append(s); w.addEventListener('click', e => { e.preventDefault(); openPick(s); });
+  for (const l of s.labels) l.addEventListener('click', e => { e.preventDefault(); openPick(s); });
+  s.addEventListener('mousedown', e => e.preventDefault()); s.setAttribute('aria-haspopup', 'listbox'); s.addEventListener('keydown', e => { if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(e.key) || (e.key.length === 1 && !e.ctrlKey && !e.metaKey)) { e.preventDefault(); e.stopPropagation(); openPick(s); } });
+}
+/* Colors. */
+const inkCard = make('div', 'float', `<div class="sv" id="inkSV" tabindex="0" role="slider" aria-label="Shade" aria-valuetext=""><i></i></div><input type="range" id="inkHue" min="0" max="360" step="1" aria-label="Color"><div class="inks">${['#ffffff', '#10142b', '#000000', '#e5484d', '#ff7d1f', '#ffd60a', '#30a46c', '#12a5a5', '#3b57f5', '#8e4ec6', '#e93d82', '#8b8d98'].map(c => `<button style="--c:${c}" data-c="${c}" aria-label="${c}"></button>`).join('')}</div><div class="hexrow"><input type="text" id="inkHex" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Color code"><button class="btn" id="inkDrop">${'<svg class="ic"><use href="#i-drop"/></svg>'}From the video</button></div>`);
+inkCard.id = 'inkCard'; inkCard.hidden = true; inkCard.setAttribute('role', 'dialog'); inkCard.setAttribute('aria-label', 'Choose a color'); document.body.append(inkCard);
+let inkFor = null, hsv = [0, 0, 0], dropping = null;
+const toHex = ([h, s, v]) => { const f = n => { const k = (n + h / 60) % 6; return Math.round((v - v * s * Math.max(0, Math.min(k, 4 - k, 1))) * 255).toString(16).padStart(2, '0'); }; return '#' + f(5) + f(3) + f(1); };
+const toHsv = x => { const [r, g, b] = [1, 3, 5].map(i => parseInt(x.slice(i, i + 2), 16) / 255), v = Math.max(r, g, b), c = v - Math.min(r, g, b), h = !c ? hsv[0] : v === r ? ((g - b) / c + 6) % 6 * 60 : v === g ? ((b - r) / c + 2) * 60 : ((r - g) / c + 4) * 60; return [h, v ? c / v : 0, v]; };
+function inkUi(skip) {
+  const x = toHex(hsv), sv = $('inkSV'); sv.style.setProperty('--h', `hsl(${hsv[0]} 100% 50%)`); sv.firstElementChild.style.left = hsv[1] * 100 + '%'; sv.firstElementChild.style.top = (1 - hsv[2]) * 100 + '%'; sv.style.setProperty('--now', x); sv.setAttribute('aria-valuetext', x); $('inkHue').value = hsv[0]; if (!skip) $('inkHex').value = x.toUpperCase(); for (const b of inkCard.querySelectorAll('[data-c]')) b.setAttribute('aria-pressed', b.dataset.c === x);
+}
+function inkSet(skip) { inkUi(skip); if (!inkFor) return; inkFor.value = toHex(hsv); inkFor.dispatchEvent(new Event('input', { bubbles: true })); }
+function openInk(inp) { if (inkFor === inp) return closeInk(true); closeInk(); closePick(); hideTip(); inkFor = inp; hsv = toHsv(inp.value); inkCard.hidden = false; inkUi(); beside2(inkCard, inp.getBoundingClientRect(), 'below', 8); $('inkSV').focus({ preventScroll: true, focusVisible: false }); stir(inkCard, [{ opacity: 0, scale: '.95' }, {}], 220); }
+function closeInk(back) { if (!inkFor) return; const i = inkFor; inkFor = null; inkCard.hidden = true; i.dispatchEvent(new Event('change', { bubbles: true })); if (back) i.focus({ preventScroll: true, focusVisible: false }); }
+for (const i of document.querySelectorAll('input[type=color]')) i.addEventListener('click', e => { e.preventDefault(); openInk(i); });
+{
+  const sv = $('inkSV'), at1 = e => { const r = sv.getBoundingClientRect(); hsv[1] = clamp((e.clientX - r.left) / r.width, 0, 1); hsv[2] = 1 - clamp((e.clientY - r.top) / r.height, 0, 1); inkSet(); };
+  sv.addEventListener('pointerdown', e => { sv.setPointerCapture(e.pointerId); at1(e); }); sv.addEventListener('pointermove', e => { if (sv.hasPointerCapture(e.pointerId)) at1(e); });
+  sv.addEventListener('keydown', e => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key]; if (!d) return; e.preventDefault(); hsv[1] = clamp(hsv[1] + d[0] * 0.04, 0, 1); hsv[2] = clamp(hsv[2] + d[1] * 0.04, 0, 1); inkSet(); });
+}
+$('inkHue').addEventListener('input', () => { hsv[0] = +$('inkHue').value; if (!hsv[1] || !hsv[2]) { hsv[1] ||= 1; hsv[2] ||= 1; } inkSet(); });
+$('inkHex').addEventListener('input', () => { let x = $('inkHex').value.trim().replace(/^#?/, '#'); if (/^#[0-9a-f]{3}$/i.test(x)) x = '#' + [...x.slice(1)].map(c => c + c).join(''); if (/^#[0-9a-f]{6}$/i.test(x)) { hsv = toHsv(x.toLowerCase()); inkSet(true); } });
+inkCard.addEventListener('click', e => { const b = e.target.closest('[data-c]'); if (b) { hsv = toHsv(b.dataset.c); inkSet(); } });
+inkCard.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape' || (e.key === 'Enter' && e.target.id === 'inkHex')) { e.preventDefault(); closeInk(true); } });
+$('inkDrop').onclick = () => { dropping = inkFor; closeInk(); video.pause(); document.body.classList.add('dropping'); toast('Click the color you want in the video.'); };
+addEventListener('pointerdown', e => {
+  if (!dropping) return; const i = dropping; dropping = null; document.body.classList.remove('dropping'); $('toast').hidden = true; if (!e.target.closest?.('#over')) return; e.preventDefault(); e.stopPropagation();
+  const p = at(e), src = plainFrame(), c = document.createElement('canvas'); if (!src) return; const w = src.videoWidth || src.width, h = src.videoHeight || src.height; c.width = c.height = 1; const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(src, clamp(p.x * w - 2, 0, w - 4), clamp(p.y * h - 2, 0, h - 4), 4, 4, 0, 0, 1, 1);
+  const [r, g1, b] = g.getImageData(0, 0, 1, 1).data; i.value = '#' + [r, g1, b].map(v => v.toString(16).padStart(2, '0')).join(''); for (const n of ['input', 'change']) i.dispatchEvent(new Event(n, { bubbles: true }));
+}, true);
+// A click anywhere else, a scroll or a new window size puts them away
+addEventListener('pointerdown', e => { if (pickFor && !e.target.closest?.('#pickCard') && e.target.closest?.('.pick')?.firstElementChild !== pickFor && !e.target.closest?.('label')) closePick(); if (inkFor && !e.target.closest?.('#inkCard') && e.target !== inkFor && !e.target.closest?.('label')) closeInk(); }, true);
+addEventListener('resize', () => { hideTip(); closePick(); closeInk(); }); addEventListener('scroll', e => { if (e.target.closest?.('#pickCard')) return; closePick(); closeInk(); }, true);
+addEventListener('keydown', e => { if (dropping && e.key === 'Escape') { dropping = null; document.body.classList.remove('dropping'); $('toast').hidden = true; e.stopPropagation(); } }, true);
+/* The finished video, with the app's own controls. */
+{
+  const v = $('result'), bar = $('rbar'), btn = $('rplay'), show1 = () => { const k = v.duration ? v.currentTime / v.duration : 0; if (document.activeElement !== bar || !v.paused) bar.value = k * 1000; bar.style.setProperty('--p', k * 100 + '%'); $('rnow').textContent = clock(v.currentTime || 0) + ' / ' + clock(Number.isFinite(v.duration) ? v.duration : 0); btn.setAttribute('aria-label', v.paused ? 'Play' : 'Pause'); btn.firstElementChild.firstElementChild.setAttribute('href', v.paused ? '#i-play' : '#i-pause'); };
+  let tick2 = 0; const run = () => { show1(); if (!v.paused) tick2 = requestAnimationFrame(run); };
+  const flip = () => (v.paused ? v.play().catch(() => {}) : v.pause()); btn.onclick = flip; v.addEventListener('click', flip); for (const n of ['play', 'pause', 'ended', 'loadedmetadata', 'seeked']) v.addEventListener(n, () => { cancelAnimationFrame(tick2); run(); }); bar.addEventListener('input', () => { if (v.duration) { v.currentTime = bar.value / 1000 * v.duration; bar.style.setProperty('--p', bar.value / 10 + '%'); } });
+}
 
 /* ---------- Start ---------- */
 drawLooks(); Promise.all(LOOKS.map(l => document.fonts.load(`${weight({ ...PLAIN, ...l })} 36px "${FONTS[l.font][1]}"`, 'Aa').catch(() => {}))).then(drawLooks);
