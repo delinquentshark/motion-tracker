@@ -28,6 +28,8 @@ Motion Tracker takes the edits people make most and gives each one a short, obvi
 
 The timeline has three parts: **video**, **sound** and **effects**. Trim, split, move and delete pieces of video right there, and the effects on them go along. Zoom in for precise edits.
 
+Everything snaps. Drag the end of anything and it catches on the playhead, on scene changes and on the ends of other pieces, always to the exact frame. Small marks above the video show where the scenes change. Click an end once to bring it straight to the playhead.
+
 Videos save as MP4 with the sound kept.
 
 ## What's next
@@ -45,8 +47,10 @@ Photo editing, built on the same tools and the same way of working.
 7. If something goes out of sight, that part of its bar is striped and you're taken to it. Click where the thing is and press **Track it here**, or leave it off.
 8. If a tracker is ever off target, pause there, drag it back and press **Track from here**.
 9. Drag a bar onto another row to put both on one row, in one color.
-10. To cut the video, move the playhead and press **S**. Click a piece to trim, move or delete it.
-11. Press **Save video**.
+10. To cut, move the playhead and press the **scissors**. They split everything there, or only the rows you tick on the left, or only what's selected. Click a piece of video to trim, move or delete it.
+11. To join two neighbors on a row, click one and press **Merge**. A space between them is filled in.
+12. To cover just one scene, select the cover and press **Fit it to this scene**.
+13. Press **Save video**.
 
 Hiding something private? Use **Block** or a high strength, then watch the saved video through before you share it. Tracking and face finding can miss things.
 
@@ -73,7 +77,10 @@ The app is plain files with no build step, so any web host works. On GitHub: Set
 | Space | Play or pause |
 | I / O | Start or end what's selected, or the video, at the playhead |
 | T | Track |
-| S | Split what's selected, or the video, at the playhead |
+| S | Split at the playhead: everything, the ticked rows, or the selected effect |
+| M | Merge two neighbors on a row into one |
+| Shift and click a bar | Tick its row |
+| Alt while dragging | No snapping, still whole frames |
 | + / - | Zoom the timeline (or Ctrl and scroll) |
 | Ctrl+D | Make a copy |
 | Ctrl+Z / Ctrl+Y | Undo or redo |
