@@ -27,11 +27,16 @@ Motion Tracker takes the edits people make most and gives each one a short, obvi
 | **Captions** | Turn speech into captions in 19 languages, or type them. |
 | **Crop** | Crop, resize, straighten, turn and mirror right on the video. 9:16, 4:5, 1:1, 16:9 or free. Effects stay where they belong. |
 
-The timeline is grouped by what you're editing:
+The timeline is a stack of rows:
 
-- **Video**: your clips, each in its own color. Trim, split, move and delete them. The effects on a clip go along with it.
-- **Audio**: every sound on its own row. A clip's sound follows the clip until you split it off. It keeps the clip's color, so you can always see where it came from. Mutes, bleeps and volume changes hang from the sound they change and move with it.
-- **Visual**: text, pictures, covers, zooms and captions. The columns behind them show which clip each one belongs to.
+- **Video**: your clips, each in its own color, with the text, pictures, covers and zooms on them right underneath. They belong to their clip and go where it goes. Captions run along the whole video.
+- **Audio**: a clip's sound follows the clip until you split it off or pick it up. It keeps the clip's color, so you can always see where it came from. Mutes, bleeps and volume changes hang from the sound they change.
+
+Every file has a short name that's the same everywhere: V1, V2 for videos and photos, A1, A2 for sounds.
+
+**Pick things up.** Hold any clip or sound and it comes loose, like a puzzle piece. A slot shows where it will land. Drop it on any row, at any moment, or between two rows to give it a row of its own. Pieces on one row never overlap: where there's no room, the piece gets its own row right next to it, at the spot where you let go.
+
+**Use as many rows as you like.** Clips on different rows can play at the same time. The higher row is in front, and every sound is heard. Drag a row by its name to move it, or drop it on another row to put them together. Double-click a name to change it.
 
 Your own audio can play together with the video's sound, lower it, or replace it for as long as it plays. Zoom in for precise edits.
 
@@ -41,7 +46,7 @@ Videos save as MP4 with the sound kept.
 
 ## What's next
 
-Photo editing, built on the same tools and the same way of working.
+Picture-in-picture, and photo editing, built on the same tools and the same way of working.
 
 ## Getting started
 
@@ -57,8 +62,9 @@ Photo editing, built on the same tools and the same way of working.
 10. To cut, move the playhead and press the **scissors**. They split everything there, or only the rows you tick on the left, or only what's selected. Click a piece of video to trim, move or delete it.
 11. To join two neighbors on a row, click one and press **Merge**. A space between them is filled in.
 12. To cover just one scene, select the cover and press **Fit it to this scene**.
-13. To build a compilation, press the **+** next to Video and pick more videos or photos. Drag a clip along the film to move it.
-14. Press **Save video**.
+13. To build a compilation, press the **+** next to Video and pick more videos or photos. Hold a clip to pick it up and move it.
+14. To delete several effects at once, press the **dashed square** by the undo button, draw a box around them and press **Delete all highlighted**. Everything on the timeline also has its own trash icon.
+15. Press **Save video**.
 
 Hiding something private? Use **Block** or a high strength, then watch the saved video through before you share it. Tracking and face finding can miss things.
 
@@ -87,7 +93,8 @@ The app is plain files with no build step, so any web host works. On GitHub: Set
 | T | Track |
 | S | Split at the playhead: everything, the ticked rows, or the selected effect |
 | M | Merge two neighbors on a row into one |
-| Shift and click a bar | Tick its row |
+| Shift and click a bar | Highlight it, to delete several at once |
+| Shift and drag | Highlight everything in the box |
 | Alt while dragging | No snapping, still whole frames |
 | + / - | Zoom the timeline (or Ctrl and scroll) |
 | Ctrl+D | Make a copy |

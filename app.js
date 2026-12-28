@@ -31,7 +31,7 @@ const label = d => d.kind === 'text' || d.kind === 'image'; // things you add, a
 const fresh = (kind, to) => ({ kind, text: 'Your text', pic: '', face: false, ...PLAIN, font: 0, size: kind === 'image' ? 0.26 : 0.09, color: '#ffffff', behind: 'box', back: '#10142b', level: 7, shape: 'oval', fill: '#000000',
   x: 0.5, y: kind === 'text' ? 0.3 : 0.5, from: 0, to, mode: 'follow', pts: [], dense: true, seen: [], box: { x: 0.5, y: kind === 'text' ? 0.55 : 0.5, w: 0.16, h: 0.16 },
   id: newId(), invert: false, gaps: [], refind: true, enter: 'none', leave: 'none', power: 2, how: 'mute', lines: [], spot: 'bottom', grow: kind !== 'text', aim: !label({ kind }), still: false, rot: 0, smooth: 0.25, speed: 0.5 });
-let proj = { items: [], sel: -1, media: [{ id: '0', name: '', kind: 'video', off: 0, len: 1, w: 16, h: 9, fps: 30, sound: false, hue: 0, fit: 'blur', turn: { q: 0, flip: false }, level: { v: 1, pts: [] } }], clips: [{ id: '0', a: 0, b: 1 }], sounds: [], turn: { q: 0, flip: false }, view: { cx: 0.5, cy: 0.5, w: 1, h: 1, ang: 0, r: 0, on: '', fit: false, back: 'black' } }, doc = fresh('none', 1), past = [], future = [], lastKey = '', lastAt = 0;
+let proj = { items: [], sel: -1, media: [{ id: '0', name: '', kind: 'video', off: 0, len: 1, w: 16, h: 9, fps: 30, sound: false, hue: 0, fit: 'blur', turn: { q: 0, flip: false }, level: { v: 1, pts: [] } }], clips: [{ id: '0', a: 0, b: 1 }], over: [], order: [], names: {}, sounds: [], turn: { q: 0, flip: false }, view: { cx: 0.5, cy: 0.5, w: 1, h: 1, ang: 0, r: 0, on: '', fit: false, back: 'black' } }, doc = fresh('none', 1), past = [], future = [], lastKey = '', lastAt = 0;
 const cover = (d = doc) => d.kind === 'pixelate' || d.kind === 'blur' || d.kind === 'block'; // hides something
 const boxy = (d = doc) => cover(d) || d.kind === 'zoom'; // sits exactly on what it tracks
 const placeless = (d = doc) => d.kind === 'sound' || d.kind === 'captions'; // has times but nothing to drag on the video
@@ -54,12 +54,12 @@ function restore(json) {
   proj.media = proj.media.filter((m, i) => !i || files.has(m.id)); const has = t => { const m = homeOf(t); return t >= m.off - 0.5 && t <= endOf(m) + 0.5; }; settleMedia();
   proj.items.forEach((d, i) => { d.aim ??= true; d.n ??= i + 1; d.rot ??= 0; const base = fresh(d.kind, dur); for (const k of ['id', 'invert', 'gaps', 'refind', 'enter', 'leave', 'power', 'how', 'lines', 'spot']) if (d[k] === undefined) d[k] = base[k]; for (const k in PLAIN) if (d[k] === undefined) d[k] = PLAIN[k];
     if (d.lost != null) d.gaps.push([d.lost, 1e9, 0, d.halt ? { stop: 1 } : {}]); delete d.lost; delete d.halt; d.row ??= d.id; d.hue ??= newHue(d); });
-  proj.clips ??= proj.cut ? [{ id: newId(), ...proj.cut }] : wholeVideo(); delete proj.cut; proj.clips = proj.clips.filter(c => has(c.a)); for (const c of proj.clips) c.b = Math.min(c.b, hi(c.a)); proj.clips = proj.clips.filter(c => c.b - c.a > 0.02); if (!proj.clips.length) proj.clips = wholeVideo();
+  proj.clips ??= proj.cut ? [{ id: newId(), ...proj.cut }] : wholeVideo(); delete proj.cut; proj.clips = proj.clips.filter(c => has(c.a)); for (const c of proj.clips) c.b = Math.min(c.b, hi(c.a)); proj.clips = proj.clips.filter(c => c.b - c.a > 0.02); proj.over = (proj.over || []).filter(c => has(c.a)); proj.order ??= []; proj.names ??= {}; if (!proj.clips.length && !proj.over.length) proj.clips = wholeVideo();
   if (proj.audio) { for (const c of proj.clips) c.split = true; proj.sounds = proj.audio.map(p => ({ ...p, row: 's1' })); } proj.sounds = (proj.sounds || []).filter(p => has(p.a)); proj.items = proj.items.filter(d => has(d.from)); delete proj.audio; delete proj.level;
   proj.turn ??= { q: 0, flip: false }; orient(); if (!proj.view) { const o = proj.shape; proj.view = wholeView(); if (o?.r) { Object.assign(proj.view, { cx: o.x, cy: o.y, on: o.on }); shapeTo(o.r); } } delete proj.shape;
-  pick(proj.sel);
+  planKey = ''; settleRows(); pick(proj.sel);
 }
-const title = d => (d.kind === 'text' ? d.text.trim().replace(/\s+/g, ' ') || 'Text' : d.kind === 'captions' ? 'Captions' : `${d.face ? 'Face' : d.invert ? 'Focus' : d.kind === 'sound' ? (d.how === 'mute' ? 'Mute' : 'Bleep') : NAMES[d.kind]} ${d.n}`);
+const title = d => d.name || (d.kind === 'text' ? d.text.trim().replace(/\s+/g, ' ') || 'Text' : d.kind === 'captions' ? 'Captions' : `${d.face ? 'Face' : d.invert ? 'Focus' : d.kind === 'sound' ? (d.how === 'mute' ? 'Mute' : 'Bleep') : NAMES[d.kind]} ${d.n}`);
 const status = d => (!(d.kind === 'sound' ? segS(d.from, d.to) : seg(d.from, d.to)).length ? 'In a part you removed' : d.kind === 'sound' ? clock(d.to - d.from) + ' long' : d.kind === 'captions' ? (d.lines.length ? d.lines.length + (d.lines.length === 1 ? ' line' : ' lines') : 'Empty') : d.seen.length ? (l => (l.length ? (l.length === 1 && l[0].g[3]?.stop ? `Stopped at ${when(l[0].a)}` : `Tracked, ${l.length} gap${l.length > 1 ? 's' : ''}`) : 'Tracked'))(holesOf(d)) + (l => (l ? `, ${l} guess${l > 1 ? 'es' : ''}` : ''))(guesses(d).length) : d.pts.length > 1 ? (d.dense ? 'Moved by hand' : d.pts.length + ' points') : untracked(d) ? 'Not tracked yet' : 'Stays still');
 
 let fileName = '';
@@ -163,27 +163,66 @@ function tidy(d) { // forget parts that fall outside the bar
    proj.clips are the pieces of the original video that are kept, in the order they play: {id, a, b}, in the original's own time.
    Everything placed on the video uses the original's time too, so effects always go wherever their piece of video goes.
    u is time in the finished video. The original here means the long clock that all files share, see below. */
-const total = () => proj.clips.reduce((v, c) => v + c.b - c.a, 0) || 0.01;
+const isVideo = r => r === 'v' || r.startsWith('o:'), isL = r => r === 'l' || r.startsWith('l:'), linkOf = r => (r === 'v' ? 'l' : 'l:' + r.slice(2)), filmOf = r => (r === 'l' ? 'v' : 'o:' + r.slice(2));
+/* proj.clips is the film: it never has holes, so its clips just follow each other. proj.over holds clips on rows of their own, {id, a, b, u, row}, which start at u.
+   Where rows overlap, the one higher up is what's seen. The sound of all of them is heard. */
+const vclips = () => { const out = []; let u = 0; for (const c of proj.clips) { out.push({ c, id: c.id, a: c.a, b: c.b, u, row: 'v' }); u += c.b - c.a; } for (const c of proj.over) out.push({ c, id: c.id, a: c.a, b: c.b, u: c.u, row: c.row }); return out; };
+const total = () => Math.max(proj.clips.reduce((v, c) => v + c.b - c.a, 0), ...proj.over.map(c => c.u + c.b - c.a)) || 0.01;
 const uAt = i => { let u = 0; for (let k = 0; k < i; k++) u += proj.clips[k].b - proj.clips[k].a; return u; };
-function clipAt(t) { // which piece holds this moment of the original, or -1 if it's been cut out
-  const l = proj.clips, e = 0.6 / fps; let i = l.findIndex(c => t >= c.a - 1e-6 && t < c.b - 1e-6);
+const clipById = id => proj.clips.find(c => c.id === id) || proj.over.find(c => c.id === id), listV = row => (row === 'v' ? proj.clips : proj.over.filter(c => c.row === row).sort((a, b) => a.u - b.u));
+let planKey = '', planned = [];
+function plan() { // what's seen from start to end, one piece after the other
+  const l = vclips(); if (!proj.over.length) return l; const key = l.map(c => [c.id, c.a, c.b, c.u, c.row].join()).join(';') + proj.order; if (key === planKey) return planned;
+  const rank = new Map(videoRows().map((r, i) => [r, i])), cuts = [...new Set(l.flatMap(c => [c.u, c.u + c.b - c.a]).map(v => Math.round(v * 1e5) / 1e5))].sort((a, b) => a - b), out = [];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const x = cuts[i], y = cuts[i + 1], m = (x + y) / 2; if (y - x < 2e-4) continue; const top = l.filter(c => m > c.u && m < c.u + c.b - c.a).sort((a, b) => rank.get(a.row) - rank.get(b.row))[0]; if (!top) continue; const p = out[out.length - 1];
+    if (p && p.id === top.id && Math.abs(p.u + p.b - p.a - x) < 1e-3) p.b = Math.min(top.b, top.a + y - top.u); else out.push({ c: top.c, id: top.id, row: top.row, a: top.a + Math.max(0, x - top.u), b: Math.min(top.b, top.a + y - top.u), u: x });
+  }
+  planKey = key; return (planned = out);
+}
+const whole = id => { if (!proj.over.length) return true; const c = clipById(id); return plan().some(p => p.id === id && Math.abs(p.a - c.a) < 2e-3 && Math.abs(p.b - c.b) < 2e-3); }; // nothing lies in front of it
+function clipAt(t) { // which clip holds this moment of the original, or -1 if it's been cut out
+  const l = vclips(), e = 0.6 / fps; let i = l.findIndex(c => t >= c.a - 1e-6 && t < c.b - 1e-6);
   if (i < 0) i = l.findIndex(c => t >= c.a - e && t <= c.b + 1e-3); return i;
 }
+const clipOf = t => vclips()[clipAt(t)];
 function uOf(t) {
-  const i = clipAt(t); if (i >= 0) return uAt(i) + clamp(t - proj.clips[i].a, 0, proj.clips[i].b - proj.clips[i].a);
-  let best = -1; proj.clips.forEach((c, k) => { if (c.a > t && (best < 0 || c.a < proj.clips[best].a)) best = k; }); if (best >= 0) return uAt(best);
-  proj.clips.forEach((c, k) => { if (best < 0 || c.b > proj.clips[best].b) best = k; }); return uAt(best) + proj.clips[best].b - proj.clips[best].a;
+  const l = vclips(), i = clipAt(t); if (i >= 0) return l[i].u + clamp(t - l[i].a, 0, l[i].b - l[i].a);
+  let best = -1; l.forEach((c, k) => { if (c.a > t && (best < 0 || c.a < l[best].a)) best = k; }); if (best >= 0) return l[best].u;
+  l.forEach((c, k) => { if (best < 0 || c.b > l[best].b) best = k; }); return l[best].u + l[best].b - l[best].a;
 }
-function tOf(u) { const l = proj.clips; let i = 0; while (i < l.length - 1 && u >= l[i].b - l[i].a - 1e-6) { u -= l[i].b - l[i].a; i++; } return clamp(l[i].a + u, l[i].a, l[i].b); }
+function front(u) { const l = plan(); let c = l[0]; for (const k of l) if (u >= k.u - 1e-6) c = k; else break; return clamp(c.a + u - c.u, c.a, c.b); } // what's seen at u
+function tOf(u) { // the moment to show at u: what's in front, or the clip that's being worked on
+  if (proj.over.length && video.paused) { const c = held(u); if (c) return clamp(c.a + u - c.u, c.a, c.b); } return front(u);
+}
+function held(u) { // the clip that's selected, or that the selected effect is on, if it plays at u
+  const p = picked(), l = vclips(), on = c => u >= c.u - 1e-6 && u < c.u + c.b - c.a - 1e-6; if (p && isClip(p)) return l.find(c => c.id === p.c.id && on(c)); if (doc.kind === 'none' || placeless(doc)) return null; return l.find(c => on(c) && c.b > doc.from + 1e-3 && c.a < doc.to - 1e-3);
+}
+const hiddenBy = () => { if (!proj.over.length) return null; const c = clipOf(T), u = uOf(T), f = plan().findLast(p => u >= p.u - 1e-6); return c && f && f.id !== c.id ? f : null; }; // what's in front of the moment on screen
 const kept = t => (clipAt(t) >= 0 ? t : tOf(uOf(t))); // the nearest moment that's still in the video
-function seg(a, b) { // where a stretch of the original shows up in the finished video: one piece, or several if the video was cut up inside it
-  const out = []; let u = 0;
-  for (const c of proj.clips) { const x = Math.max(a, c.a), y = Math.min(b, c.b); if (y - x > 1e-3) { const p = out[out.length - 1], at = u + x - c.a; if (p && Math.abs(p.b - x) < 1e-3 && Math.abs(p.u + p.b - p.a - at) < 1e-3) p.b = y; else out.push({ a: x, b: y, u: at }); } u += c.b - c.a; }
+function seg(a, b, row) { // where a stretch of the original shows up in the finished video: one piece, or several if the video was cut up inside it
+  const out = [];
+  for (const c of vclips()) { if (row && c.row !== row) continue; const x = Math.max(a, c.a), y = Math.min(b, c.b); if (y - x > 1e-3) { const p = out[out.length - 1], at = c.u + x - c.a; if (p && p.row === c.row && Math.abs(p.b - x) < 1e-3 && Math.abs(p.u + p.b - p.a - at) < 1e-3) p.b = y; else out.push({ a: x, b: y, u: at, row: c.row }); } }
   return out;
 }
-const spans = () => { const l = proj.clips.map(c => [c.a, c.b]).sort((p, q) => p[0] - q[0]), out = []; for (const [a, b] of l) { const p = out[out.length - 1]; if (p && a - p[1] < 0.05) p[1] = Math.max(p[1], b); else out.push([a, b]); } return out; }; // the kept parts, in the original's order
+/* The rows, from top to bottom. proj.order is the order the person chose; anything new gets a sensible place. */
+function groups() {
+  const vids = [...(proj.clips.length ? ['v'] : []), ...new Set(proj.over.map(c => c.row))], auds = audioRows().map(r => r[0]), all = new Set([...vids, ...auds]), l = proj.order.filter(r => all.has(r));
+  for (const r of vids) if (!l.includes(r)) { const i = l.findIndex(isVideo); l.splice(i < 0 ? 0 : r === 'v' ? l.findLastIndex(isVideo) + 1 : i, 0, r); }
+  for (const r of auds) if (!l.includes(r)) isL(r) ? l.splice(l.findLastIndex(q => isVideo(q) || isL(q)) + 1, 0, r) : l.push(r); return l;
+}
+const videoRows = () => { const s = new Set(['v', ...proj.over.map(c => c.row)]), l = proj.order.filter(r => s.has(r)), miss = [...s].filter(r => !l.includes(r)); return [...miss.filter(r => r !== 'v'), ...l, ...(miss.includes('v') ? ['v'] : [])]; }; // the ones in front come first
+const rowOfItem = d => vclips().find(c => c.b > d.from + 1e-3 && c.a < d.to - 1e-3)?.row;
+function settleRows() { // after every change: no holes, nothing overlapping on a row, and every effect on the row of its own clip
+  proj.over = proj.over.filter(c => c.b - c.a > 0.02); const say = (r, q) => { proj.order = proj.order.map(x => (x === r ? q : x)); if (proj.names[r]) { proj.names[q] = proj.names[r]; delete proj.names[r]; } };
+  if (!proj.clips.length && proj.over.length) { const r = videoRows().filter(isVideo).findLast(q => q !== 'v'), l = listV(r); proj.over = proj.over.filter(c => c.row !== r); for (const c of l) { delete c.u; delete c.row; } proj.clips = l; const L = linkOf(r); proj.order = proj.order.filter(q => q !== 'v' && q !== 'l'); say(r, 'v'); say(L, 'l'); for (const s of proj.sounds) if (s.row === L) s.row = 'l'; if (clipSel?.row === 'o' && l.some(c => c.id === clipSel.id)) clipSel.row = 'v'; }
+  if (proj.over.length) { let E = proj.clips.reduce((v, c) => v + c.b - c.a, 0); for (const c of [...proj.over].sort((a, b) => a.u - b.u)) { c.u = Math.max(0, c.u); if (c.u > E + 1e-4) c.u = E; E = Math.max(E, c.u + c.b - c.a); } }
+  if (proj.sounds.some(s => isL(s.row))) { const l = linked(); for (const s of proj.sounds) if (isL(s.row) && l.some(p => p.row === s.row && p.u < s.u + s.b - s.a - 0.01 && p.u + p.b - p.a > s.u + 0.01)) s.row = 's:' + newId(); }
+  if (proj.over.length) { const seen = new Map(); for (const d of proj.items) { if (placeless(d)) continue; const r = rowOfItem(d); if (!r) continue; if (!seen.has(d.row)) seen.set(d.row, new Map()); const m = seen.get(d.row); if (!m.has(r)) m.set(r, m.size ? newId() : d.row); d.row = m.get(r); } }
+}
+const spans = () => { const l = vclips().map(c => [c.a, c.b]).sort((p, q) => p[0] - q[0]), out = []; for (const [a, b] of l) { const p = out[out.length - 1]; if (p && a - p[1] < 0.05) p[1] = Math.max(p[1], b); else out.push([a, b]); } return out; }; // the kept parts, in the original's order
 const when = t => clock(uOf(t)); // how a moment of the original is shown to the person
-const edited = () => proj.sounds.length > 0 || proj.clips.some(c => c.split) || proj.clips.length > 1 || proj.clips[0].a > lo(proj.clips[0].a) + 0.02 || proj.clips[0].b < hi(proj.clips[0].a) - 0.02;
+const edited = () => { const c = proj.clips[0]; return proj.sounds.length > 0 || proj.over.length > 0 || proj.clips.length > 1 || !c || c.split || c.a > lo(c.a) + 0.02 || c.b < hi(c.a) - 0.02; };
 const wholeVideo = () => [{ id: newId(), a: 0, b: main().len }];
 
 /* ---------- Clips and files ----------
@@ -196,7 +235,7 @@ const newMedia = (name, kind, off, len, more) => ({ id: newId(), name, kind, off
 function homeOf(t) { const l = proj.media; let m = l[0]; for (let i = 1; i < l.length; i++) if (l[i].off <= t + 0.5) m = l[i]; return m; }
 const endOf = m => m.off + m.len, lo = t => homeOf(t).off, hi = t => endOf(homeOf(t)), rate = t => homeOf(t)?.fps || 30;
 const shortName = m => m.name.replace(/\.[^.]+$/, '');
-const clipName = m => (m.kind === 'image' ? 'Photo' : 'Clip') + ' ' + (proj.media.filter(o => o.kind !== 'audio').indexOf(m) + 1);
+const clipName = m => (m.kind === 'image' ? 'Photo' : 'Video') + ' ' + (proj.media.filter(o => o.kind !== 'audio').indexOf(m) + 1);
 function settleMedia() { const l = proj.media[proj.media.length - 1]; dur = endOf(l); hasSound = proj.media.some(m => m.sound); fps = rate(T); }
 function turnOf(m) { // how an added clip is turned. It came in upright, so only turns made since then count
   const a = m.turn, b = proj.turn, flip = a.flip !== b.flip; return { q: (((b.q + (flip ? a.q : -a.q)) % 4) + 4) % 4, flip };
@@ -239,7 +278,7 @@ async function attach(m, blob) { // makes a file playable. m gets its real lengt
   } catch (e) { files.delete(m.id); URL.revokeObjectURL(f.url); throw e; }
 }
 let adding = false;
-async function addMedia(list, kindOnly) { // clips go after the last one, sound goes to the playhead
+async function addMedia(list, kindOnly, where) { // clips go after the last one, sound goes to the playhead
   list = [...list].filter(Boolean); if (!list.length) return; if (!ready) return openFile(list[0]); if (busyNow() || writing || adding) return toast('Finish or stop what’s running first.');
   adding = true; video.pause(); const id = loadId, before = snap(), got = [], bad = [];
   for (const [i, blob] of list.entries()) {
@@ -251,19 +290,20 @@ async function addMedia(list, kindOnly) { // clips go after the last one, sound 
   }
   adding = false; const no = bad.length ? ` ${bad.join(', ')} couldn’t be opened.` : ''; if (!got.length) return toast(no.trim() + (kindOnly === 'audio' ? ' MP3, WAV and M4A files work.' : ' MP4 videos, photos, MP3 and WAV files work.'));
   past.push(before); future = []; lastKey = ''; const was = dur; for (const d of proj.items) if (d.kind === 'captions' && d.to >= was - 0.05) d.to = 1e9;
-  let to = null, piece = null; for (const m of got) { if (m.kind === 'audio') piece = layAudio(m); else { const c = { id: newId(), a: m.off, b: m.off + (m.kind === 'image' ? 4 : m.len) }; proj.clips.push(c); to ??= c; } }
-  settleMedia(); pick(-1); sizing = tuning = false; if (to) clipSel = { row: 'v', id: to.id }; else if (piece) clipSel = { row: 's', id: piece.id }; touched(); if (to) seek(to.a); ui();
-  const pics = got.filter(m => m.kind !== 'audio').length; toast((pics ? `Added to the end. Drag ${pics > 1 ? 'a clip' : 'it'} along the film to move it.` : 'Your sound is on its own row. Drag it to where it should start.') + no, true);
+  let to = null, piece = null; for (const m of got) { if (m.kind === 'audio') piece = layAudio(m, where); else { const c = { id: newId(), a: m.off, b: m.off + (m.kind === 'image' ? 4 : m.len) }; if (!where || where === 'v') proj.clips.push(c); else { const l = listV(where); if (where === 'new') where = 'o:' + newId(); proj.over.push({ ...c, row: where, u: l.length ? Math.max(...l.map(q => q.u + q.b - q.a)) : uOf(T) }); } to ??= c; } }
+  settleMedia(); pick(-1); ticks.clear(); marked.clear(); sizing = tuning = false; if (to) clipSel = { row: proj.over.some(c => c.id === to.id) ? 'o' : 'v', id: to.id }; else if (piece) clipSel = { row: 's', id: piece.id }; touched(); if (to) seek(to.a); ui();
+  const pics = got.filter(m => m.kind !== 'audio').length; toast((pics ? `${where && where !== 'v' ? 'Added on that row. It’s in front of what’s below it.' : 'Added to the end.'} Hold ${pics > 1 ? 'a clip' : 'it'} to pick it up and move it.` : 'Your sound is in. Hold it to pick it up and move it.') + no, true);
   for (const m of got) listen(id, m).then(() => study(id, m));
 }
 const nextHue = () => { const n = Array(6).fill(0); for (const m of proj.media) n[m.hue]++; return n.indexOf(Math.min(...n)); };
-function layAudio(m) { // at the playhead, on a row with room for it
-  let u = uOf(T); if (total() - u < 0.4) u = 0; const len = Math.min(m.len, total() - u), rows = [...new Set(proj.sounds.filter(s => homeOf(s.a).kind === 'audio').map(s => s.row))];
-  const row = rows.find(r => proj.sounds.every(s => s.row !== r || s.u >= u + len - 1e-3 || s.u + s.b - s.a <= u + 1e-3)) || 's' + newId(), s = { id: newId(), a: m.off, b: m.off + len, u, row, mode: 'over' }; proj.sounds.push(s); return s;
+function layAudio(m, where) { // at the playhead, on the row that was asked for if there's room, or on one of its own
+  const end = total(); let u = uOf(T), row = null; if (end - u < 0.4) u = 0; const fits = (r, u) => { const l = piecesOn(r), n = l.filter(q => q.u >= u - 1e-3).reduce((v, q) => Math.min(v, q.u), end), len = Math.min(m.len, n - u); return !l.some(q => goes(q, u + 1e-3)) && len >= Math.min(m.len, 0.4) - 1e-3 && (len >= m.len - 1e-3 || n >= end - 1e-3) ? len : 0; };
+  let len = 0; if (where && where !== 'new') { const l = piecesOn(where), last = Math.max(0, ...l.map(q => q.u + q.b - q.a)); len = fits(where, u); if (!len && end - last > 0.4) { u = last; len = fits(where, u); } if (len) row = where; else u = uOf(T) > end - 0.4 ? 0 : uOf(T); }
+  if (!row) { row = 's:' + newId(); len = Math.min(m.len, end - u); if (where && where !== 'new') { const l = groups(); l.splice(l.indexOf(where) + 1, 0, row); proj.order = l; } } const s = { id: newId(), a: m.off, b: m.off + len, u, row, mode: 'over' }; proj.sounds.push(s); return s;
 }
-let wanted = ''; const pickMedia = kind => { wanted = kind; $('extra').accept = kind === 'audio' ? 'audio/*,video/*,.mp3,.wav,.m4a' : 'video/*,image/*,.mp4,.mov,.webm,.m4v,.mkv'; $('extra').click(); };
-$('extra').onchange = e => { const l = [...e.target.files]; e.target.value = ''; addMedia(l, wanted === 'audio' ? 'audio' : ''); };
-$('addClip').onclick = () => pickMedia('clip'); $('audAdd').onclick = () => pickMedia('audio');
+let wanted = '', wantRow; const pickMedia = (kind, row) => { wanted = kind; wantRow = row; $('extra').accept = kind === 'audio' ? 'audio/*,video/*,.mp3,.wav,.m4a' : 'video/*,image/*,.mp4,.mov,.webm,.m4v,.mkv'; $('extra').click(); };
+$('extra').onchange = e => { const l = [...e.target.files]; e.target.value = ''; addMedia(l, wanted === 'audio' ? 'audio' : '', wantRow); wantRow = undefined; };
+$('audAdd').onclick = () => pickMedia('audio');
 for (const b of $('fitClip').children) b.onclick = () => { const p = picked(); if (!p) return; commit(); homeOf(p.c.a).fit = b.dataset.v; thumbs.clear(); reelKey = ''; touched(); ui(); };
 for (const b of $('mixMode').children) b.onclick = () => { const p = picked(); if (p?.row !== 's') return; commit(); p.c.mode = b.dataset.v; touched(); ui(); toast({ over: 'Both play together.', lower: 'The video’s own sound gets quieter while this plays.', replace: 'This plays instead of the video’s own sound.' }[b.dataset.v]); };
 
@@ -272,15 +312,15 @@ for (const b of $('mixMode').children) b.onclick = () => { const p = picked(); i
    So sound edits belong to the sound, and go wherever it goes. A clip's sound follows the clip (row 'l') until it's split off.
    Then it's a piece in proj.sounds, {id, a, b, u, row}, which starts at u in the finished video. Added music is the same kind of piece. */
 let loud = 1; try { loud = clamp(+(localStorage.getItem('loud') ?? 1), 0, 1); } catch {}
-const linked = () => { const out = []; let u = 0; for (const c of proj.clips) { if (!c.split && homeOf(c.a).sound) out.push({ id: c.id, a: c.a, b: c.b, u, row: 'l' }); u += c.b - c.a; } return out; };
+const linked = () => vclips().filter(c => !c.c.split && homeOf(c.a).sound).map(c => ({ id: c.id, a: c.a, b: c.b, u: c.u, row: linkOf(c.row) }));
 const heard = () => [...linked(), ...proj.sounds], added = p => homeOf(p.a).kind === 'audio', goes = (p, u) => u >= p.u - 1e-6 && u < p.u + p.b - p.a;
-const audioRows = () => { const m = new Map(), l = linked(); if (l.length) m.set('l', l); for (const own of [false, true]) for (const s of proj.sounds) if (added(s) === own) { if (!m.has(s.row)) m.set(s.row, []); m.get(s.row).push(s); } for (const v of m.values()) v.sort((a, b) => a.u - b.u); return [...m]; };
-const isAudio = row => row === 'l' || proj.sounds.some(s => s.row === row);
+const audioRows = () => { const m = new Map(); for (const p of [...linked(), ...proj.sounds.filter(s => !added(s)), ...proj.sounds.filter(added)]) { if (!m.has(p.row)) m.set(p.row, []); m.get(p.row).push(p); } for (const v of m.values()) v.sort((a, b) => a.u - b.u); return [...m]; };
+const isAudio = row => audioRows().some(r => r[0] === row), isClip = p => p.row === 'v' || p.row === 'o', isLink = p => p.row === 'l';
 function segS(a, b, l = heard()) { // where a stretch of sound is heard in the finished video
   const out = []; for (const p of [...l].sort((x, y) => x.u - y.u)) { const x = Math.max(a, p.a), y = Math.min(b, p.b); if (y - x > 1e-3) { const u = p.u + x - p.a, q = out[out.length - 1]; if (q && q.row === p.row && Math.abs(q.b - x) < 1e-3 && Math.abs(q.u + q.b - q.a - u) < 1e-3) q.b = y; else out.push({ a: x, b: y, u, row: p.row }); } } return out;
 }
 const pieceOf = d => { const l = heard().filter(p => p.b > d.from + 1e-3 && p.a < d.to - 1e-3), u = uOf(T); return l.find(p => goes(p, u)) || l[0]; };
-const sAt = (u, p) => clamp(p.a + u - p.u, p.a, p.b), hereOf = d => { const p = d.kind === 'sound' && pieceOf(d); return p ? sAt(uOf(T), p) : T; }; // the playhead, in the time of what's being edited
+const sAt = (u, p) => clamp(p.a + u - p.u, p.a, p.b), hereOf = d => { const u = uOf(T); if (d.kind === 'sound') { const p = pieceOf(d); return p ? sAt(u, p) : T; } if (!proj.over.length || d.kind === 'captions') return T; const c = vclips().find(c => u >= c.u - 1e-6 && u < c.u + c.b - c.a && c.b > d.from + 1e-3 && c.a < d.to - 1e-3); return c ? c.a + u - c.u : T; }; // the playhead, in the time of what's being edited
 function levelAt(t) {
   const { v, pts } = homeOf(t).level; if (!pts.length || t <= pts[0].t) return v;
   let a = 0, b = pts.length - 1; if (t >= pts[b].t) return pts[b].v;
@@ -302,11 +342,11 @@ function openEars() { // needs a click first, so it's called from play()
 }
 function tapeOf(p) { const m = homeOf(p.a), k = p.row + m.id; let a = tapes.get(k); if (!a) { a = new Audio(); a.preload = 'auto'; a.src = files.get(m.id).url; tapes.set(k, a); if (ears) wire(a); } return a; }
 function sound(t) { // called for every frame that's shown
-  const on = !video.paused && phase === 'idle', u = uOf(t), l = on ? heard().filter(p => goes(p, u)) : [], own = l.find(p => p.row === 'l'), used = new Set(), at = ears?.c.currentTime; let beep = 0;
+  const on = !video.paused && phase === 'idle', u = uOf(t), l = on ? heard().filter(p => goes(p, u)) : [], own = l.find(p => isL(p.row) && clipById(p.id) && !proj.sounds.includes(p) && whole(p.id) && homeOf(p.a).id === video.now?.id), used = new Set(), at = ears?.c.currentTime; let beep = 0;
   const vol = (el, v) => { if (el.gain) { el.volume = 1; el.gain.gain.setTargetAtTime(v * loud, at, 0.012); } else el.volume = clamp(v * loud, 0, 1); };
   if (phase === 'idle') { video.muted = !on; if (video.el.gain || !(video.el instanceof Still)) vol(video.el, own ? gainAt(u, own) : 0); }
   for (const p of l) {
-    if (hushed(p.a + u - p.u)?.how === 'bleep' && duck(u, p) > 0) beep = 0.18; if (p.row === 'l') continue; const a = tapeOf(p), want = p.a + u - p.u - lo(p.a); used.add(a); vol(a, gainAt(u, p));
+    if (hushed(p.a + u - p.u)?.how === 'bleep' && duck(u, p) > 0) beep = 0.18; if (p === own) continue; const a = tapeOf(p), want = p.a + u - p.u - lo(p.a); used.add(a); vol(a, gainAt(u, p));
     if (a.paused) { a.currentTime = want; a.play().catch(() => {}); } else if (Math.abs(a.currentTime - want) > 0.12 && !a.seeking) a.currentTime = want;
   }
   for (const a of tapes.values()) if (!used.has(a) && !a.paused) a.pause();
@@ -316,7 +356,7 @@ function sound(t) { // called for every frame that's shown
 /* The volume slider works on one sound: the selected one, or what's heard at the playhead. Sliding it while the video plays records it, like a fader on a mixing desk. */
 let fader = null;
 function theSound() {
-  const p = picked(), u = uOf(T), l = heard(); if (p) { const q = p.row === 'v' ? l.find(o => o.row === 'l' && o.id === p.c.id) || l.find(o => !added(o) && o.b > p.c.a && o.a < p.c.b) : p.c; if (q) return q; }
+  const p = picked(), u = uOf(T), l = heard(); if (p) { const q = isClip(p) ? l.find(o => isL(o.row) && o.id === p.c.id) || l.find(o => !added(o) && o.b > p.c.a && o.a < p.c.b) : p.c; if (q) return q; }
   if (doc.kind === 'sound') return pieceOf(doc); const now = l.filter(o => goes(o, u)); return now.find(o => !added(o)) || now[0] || l[0] || null;
 }
 const alone = p => heard().every(o => o.id === p.id || homeOf(o.a) !== homeOf(p.a)); // nothing else comes from the same file
@@ -352,14 +392,14 @@ function showLoud() { $('loud').value = loud; $('loud').style.setProperty('--p',
 addEventListener('pointerdown', e => { if (!$('earBox').hidden && !e.target.closest('#earBox,#ear')) { $('earBox').hidden = true; $('ear').setAttribute('aria-expanded', false); } }, true);
 // Splitting the sound off gives it a row of its own, with its volume changes, mutes and bleeps still on it.
 function splitSound(ids) { // ids = the clips it comes from. Returns the row
-  const l = linked().filter(p => ids.includes(p.id)); if (!l.length) return null; const row = 's' + newId();
-  for (const p of l) { const q = proj.sounds.findLast(s => s.row === row); if (q && Math.abs(q.b - p.a) < 1e-3 && Math.abs(q.u + q.b - q.a - p.u) < 1e-3) q.b = p.b; else proj.sounds.push({ id: newId(), a: p.a, b: p.b, u: p.u, row }); proj.clips.find(c => c.id === p.id).split = true; } return row;
+  const l = linked().filter(p => ids.includes(p.id)); if (!l.length) return null; const row = 's:' + newId(), order = groups(); order.splice(order.indexOf(l[0].row) + 1, 0, row); proj.order = order;
+  for (const p of l) { const q = proj.sounds.findLast(s => s.row === row); if (q && Math.abs(q.b - p.a) < 1e-3 && Math.abs(q.u + q.b - q.a - p.u) < 1e-3) q.b = p.b; else proj.sounds.push({ id: newId(), a: p.a, b: p.b, u: p.u, row }); clipById(p.id).split = true; } return row;
 }
-const joined = () => { const p = picked(); if (p?.row === 's' && !added(p.c)) return proj.clips.filter(c => c.split && c.b > p.c.a && c.a < p.c.b); if (p?.row === 'v') return p.c.split ? [p.c] : []; return p ? [] : proj.clips.some(c => !c.split && homeOf(c.a).sound) ? [] : proj.clips.filter(c => c.split); }; // the clips whose sound can be put back
+const joined = () => { const p = picked(), all = vclips().map(c => c.c); if (p?.row === 's' && !added(p.c)) return all.filter(c => c.split && c.b > p.c.a && c.a < p.c.b); if (p && isClip(p)) return p.c.split ? [p.c] : []; return p ? [] : linked().length ? [] : all.filter(c => c.split); }; // the clips whose sound can be put back
 $('unlink').onclick = () => {
   const p = picked(), back = joined(); commit();
-  if (back.length) { for (const c of back) { c.split = false; proj.sounds = proj.sounds.flatMap(s => (added(s) || s.b <= c.a + 1e-3 || s.a >= c.b - 1e-3 ? [s] : [[s.a, c.a], [c.b, s.b]].filter(([x, y]) => y - x > 0.02).map(([x, y]) => ({ ...s, id: newId(), a: x, b: y, u: s.u + x - s.a })))); } clipSel = null; touched(); ui(); return toast('The sound follows the video again.', true); }
-  const row = splitSound(p && p.row !== 's' ? [p.c.id] : proj.clips.map(c => c.id)); if (!row) { past.pop(); return toast('There’s no sound to split off here.'); }
+  if (back.length) { relink(back); clipSel = null; touched(); ui(); return toast('The sound follows the video again.', true); }
+  const row = splitSound(p && p.row !== 's' ? [p.c.id] : vclips().map(c => c.id)); if (!row) { past.pop(); return toast('There’s no sound to split off here.'); }
   const s = proj.sounds.find(q => q.row === row); pick(-1); tuning = false; clipSel = { row: 's', id: s.id }; touched(); ui(); toast('The sound has its own row now, with its edits still on it.', true);
 };
 $('muteAdd').onclick = () => addNow('sound'); $('bleepAdd').onclick = () => addNow('sound', 'bleep');
@@ -380,7 +420,7 @@ async function listen(id, m) {
 
 /* ---------- Where is an object at time t? ---------- */
 let smoothed = new WeakMap();
-function touched() { const k = frameKey(doc), was = frameKeys.get(doc); if (was !== undefined && was !== k && untracked(doc)) doc.at = T; frameKeys.set(doc, k); sortParts(); smoothed.delete(doc); camPaths.delete(doc); saveSoon(); }
+function touched() { settleRows(); const k = frameKey(doc), was = frameKeys.get(doc); if (was !== undefined && was !== k && untracked(doc)) doc.at = T; frameKeys.set(doc, k); sortParts(); smoothed.delete(doc); camPaths.delete(doc); saveSoon(); }
 function smoothPath(d = doc) {
   const kept = smoothed.get(d); if (kept) return kept;
   const done = v => { smoothed.set(d, v); return v; };
@@ -624,7 +664,7 @@ const hasCaptions = () => proj.items.find(d => d.kind === 'captions');
 // Captions sit on the finished frame (x, y, w, h), so cropping and zooming never move them.
 function drawCaptions(g, x, y, w, h, t) {
   const d = hasCaptions(); if (!d || !lit(t, d)) return;
-  const l = d.lines.find(l => t >= l.a - 1e-3 && t < l.b); if (!l || !l.s.trim()) return;
+  const at = (t, l = d.lines.find(l => t >= l.a - 1e-3 && t < l.b)) => l?.s.trim() && l; let l = at(t); if (!l && proj.over.length) { const u = uOf(t); for (const c of vclips()) if (!l && u >= c.u && u < c.u + c.b - c.a) l = at(c.a + u - c.u); } if (!l) return; // someone who's talking behind another clip still gets captions
   const lean = tilt; tilt = 0; g.save(); g.translate(x, y); drawText(g, w, h, { x: 0.5, y: { top: 0.13, middle: 0.5, bottom: 0.87 }[d.spot], s: 1 }, { ...d, text: l.s, grow: false }); g.restore(); tilt = lean;
 }
 /* ---------- Framing ----------
@@ -811,7 +851,7 @@ function draw() {
   if (over.width !== Math.round(C.fw * r)) over.width = Math.round(C.fw * r);
   if (over.height !== Math.round(C.fh * r)) over.height = Math.round(C.fh * r);
   octx.setTransform(r, 0, 0, r, 0, 0); octx.clearRect(0, 0, C.fw, C.fh); octx.translate(C.fw / 2, C.fh / 2); octx.rotate(rad(C.ang)); octx.translate(-C.cx * w, -C.cy * h);
-  const still = video.paused && phase !== 'following' && phase !== 'recording';
+  const away = doc.kind !== 'none' && !placeless() && homeOf(T) !== homeOf(doc.from), still = video.paused && phase !== 'following' && phase !== 'recording' && !away;
   if (still && doc.pts.length > 1) trail(w, h);
   if (still && doc.kind === 'zoom' && lit(T, doc) && phase === 'idle' && !sizing) { const v = baseView(T), z = lookAt(T, doc), q = textAt(T, doc), n = settle({ ...v, cx: q.x, cy: q.y, w: v.w / z.power, h: v.h / z.power }, false); octx.save(); octx.setLineDash([7, 5]); octx.strokeStyle = '#fff'; octx.lineWidth = 2; turn(octx, n.cx * w, n.cy * h, -v.ang); octx.strokeRect((n.cx - n.w / 2) * w, (n.cy - n.h / 2) * h, n.w * w, n.h * h); octx.restore(); }
   const armed = armedBox(), src = plainFrame();
@@ -988,10 +1028,10 @@ function tick(t) {
   glow(); fps = rate(t);
   if (!video.paused && (phase === 'idle' || phase === 'recording')) {
     if (hopping) { if (Math.abs(t - hopping.a) > 0.25 && performance.now() - hopping.at < 1500) return; hopping = null; }
-    let c = proj.clips[cur]; if (!c || t < c.a - 0.3 || t > c.b + 0.3) { const i = clipAt(t); if (i >= 0) c = proj.clips[(cur = i)]; }
-    if (c && proj.clips[cur + 1] && t > c.b - 1.6) video.cue(proj.clips[cur + 1].a + 0.001); // the next file gets ready
+    const P = plan(); let c = P[cur]; if (!c || t < c.a - 0.3 || t > c.b + 0.3) { const i = P.findIndex(q => t >= q.a - 0.6 / fps && t < q.b); if (i >= 0) c = P[(cur = i)]; }
+    if (c && P[cur + 1] && t > c.b - 1.6) video.cue(P[cur + 1].a + 0.001); // the next file gets ready
     if (c && t >= c.b - 0.6 / fps) {
-      const n = proj.clips[cur + 1];
+      const n = P[cur + 1];
       if (n) { cur++; if (Math.abs(n.a - c.b) > 1.2 / fps) { hopping = { a: n.a, at: performance.now() }; video.currentTime = n.a + 0.001; T = n.a; if (phase === 'recording') { record.from = n.a; record.last = undefined; } showTime(); return; } }
       else if (c.b < hi(c.a) - 0.02) { video.pause(); T = Math.min(t, c.b - 0.5 / fps); sound(T); showTime(); if (phase === 'recording') { hold = null; stopRecording(); } return draw(); }
     }
@@ -1002,16 +1042,17 @@ function tick(t) {
 }
 video.onframe = t => { if (phase !== 'following') tick(t); }; video.onreel = () => { base.key = ''; reelKey = ''; };
 if (!Player.frames) { const f = () => { if (!video.paused && !(video.el instanceof Still)) tick(video.currentTime); requestAnimationFrame(f); }; requestAnimationFrame(f); }
+const planAt = u => { const l = plan(); let k = 0; l.forEach((c, i) => { if (u >= c.u - 1e-6) k = i; }); return k; };
 function play() {
   if (picking) pick(-1);
   if (phase !== 'idle' || !ready || writing) return;
   if (!video.paused) return video.pause();
   if (uOf(T) >= total() - 1.5 / fps) seek(tOf(0));
-  openEars(); cur = Math.max(0, clipAt(T)); hopping = null; video.playbackRate = 1;
+  if (proj.over.length) { const t = front(uOf(T)); if (Math.abs(t - T) > 1e-3) seek(t); } openEars(); cur = planAt(uOf(T)); hopping = null; video.playbackRate = 1;
   video.play().catch(() => {});
 }
-for (const e of ['play', 'pause', 'ended']) video.addEventListener(e, () => { const n = e === 'ended' && (phase === 'idle' || phase === 'recording') && proj.clips[cur]?.b >= hi(proj.clips[cur].a) - 0.3 && proj.clips[cur + 1]; if (n) { cur++; hopping = { a: n.a, at: performance.now() }; video.currentTime = n.a + 0.001; T = n.a; return void video.play().catch(() => {}); } if (video.paused) endFader(); sound(T); if (e === 'ended' && phase === 'recording') stopRecording(); ui(); });
-const frame = n => { if (phase !== 'idle' && phase !== 'armed') return; video.pause(); const u = uOf(T) + n / fps; seek(clipAt(T) === clipAt(T + n / fps) ? T + n / fps + (n > 0 ? 0.001 : 0.0005) : tOf(clamp(u, 0, total())) + 0.0005); ui(); };
+for (const e of ['play', 'pause', 'ended']) video.addEventListener(e, () => { const n = e === 'ended' && (phase === 'idle' || phase === 'recording') && plan()[cur]?.b >= hi(plan()[cur].a) - 0.3 && plan()[cur + 1]; if (n) { cur++; hopping = { a: n.a, at: performance.now() }; video.currentTime = n.a + 0.001; T = n.a; return void video.play().catch(() => {}); } if (video.paused) endFader(); sound(T); if (e === 'ended' && phase === 'recording') stopRecording(); ui(); });
+const frame = n => { if (phase !== 'idle' && phase !== 'armed') return; video.pause(); const u = uOf(T) + n / fps; seek(!proj.over.length && clipAt(T) === clipAt(T + n / fps) ? T + n / fps + (n > 0 ? 0.001 : 0.0005) : tOf(clamp(u, 0, total())) + 0.0005); ui(); };
 
 /* ---------- Moving things on the picture ---------- */
 let hold = null, finger = null, hovered = null;
@@ -1138,7 +1179,7 @@ function startRecording() {
   phase = 'recording'; record.from = T;
   if (!doc.pts.length) { doc.pts = [{ t: T, x: finger.x, y: finger.y, s: 1 }]; doc.dense = true; }
   doc.seen = []; doc.gaps = [];
-  cur = Math.max(0, clipAt(T)); hopping = null; video.playbackRate = doc.speed; video.muted = true; video.play().catch(() => {}); ui();
+  cur = planAt(uOf(T)); hopping = null; video.playbackRate = doc.speed; video.muted = true; video.play().catch(() => {}); ui();
 }
 function record() {
   const a = record.from;
@@ -1398,13 +1439,15 @@ function guide() {
   if (!ready) return ['', []];
   if (tool) return [tool === 'text' || tool === 'image' ? `Click on the video where the ${tool === 'text' ? 'text' : 'picture'} should go.` : tool === 'focus' ? 'Drag a box around what should stay clear. Everything else gets blurred.' : tool === 'zoom' ? 'Drag a box around what to zoom in on.' : 'Click what you want to hide, or drag a box around it.', [B('Place it for me', () => place(tool, freeSpot(tool))), B('Cancel', () => { tool = pen = null; ui(); })]];
   if (finding) return [`Looking for faces… ${finding.found ? finding.found + ' so far.' : ''}`, [B('Stop', () => { job.stop = true; })]];
-  if (ticked().length && phase === 'idle' && !tool && !picking && !(mend?.g && doc.kind !== 'none')) { const m = mergePlan(), n = ticks.size; return [`${n === 1 ? 'One row' : n + ' rows'} ticked. Split ${n === 1 ? 'it' : 'them'} at the line${m ? ', or merge the pieces' : ''}.`, [B('Split', () => split()), ...(m ? [B('Merge', merge)] : []), B('Untick', () => { ticks.clear(); ui(); })]]; }
+  if (phase === 'idle' && !tool && !picking && (boxing || marked.size)) { const n = marked.size; return [n ? `${n === 1 ? 'One effect is' : n + ' effects are'} highlighted.` : 'Drag a box over the effects you want to highlight.', [...(n ? [B('Delete all highlighted', dropMarked, 1)] : []), B('Cancel', () => { marked.clear(); boxing = false; ui(); })]]; }
+  if (ticked().length && phase === 'idle' && !tool && !picking && !(mend?.g && doc.kind !== 'none')) { const m = mergePlan(), n = ticks.size; return [`${n === 1 ? 'One row' : n + ' rows'} ticked. Split ${n === 1 ? 'it' : 'them'} at the line${m ? ', or merge the pieces' : ''}.`, [B('Split', () => split()), ...(m ? [B('Merge', merge)] : []), ...(n === 1 ? [B('Rename', () => { const r = ticked()[0], e = [...$('glAll').querySelectorAll('.gl,.gr')].find(q => q.dataset.row === r); if (e) rename(r, e); })] : []), B('Untick', () => { ticks.clear(); ui(); })]]; }
+  { const f = phase === 'idle' && !tool && !picking && ((picked() && isClip(picked())) || (doc.kind !== 'none' && !placeless())) && hiddenBy(); if (f) return [`${clipName(homeOf(f.a))} is in front here, so this won’t show.`, [B('Bring this row to the front', () => { const r = clipOf(T).row, l = groups().filter(q => q !== r); commit(); l.splice(l.findIndex(isVideo), 0, r); proj.order = l; clearRows(); touched(); ui(); toast('That row is in front now.', true); }, 1), B('See the front', () => { pick(-1); ui(); })]]; }
   if (doc.kind === 'none' && fader) return ['Recording the volume. Slide it up and down as it plays.', []];
   if (doc.kind === 'none' && picked()) {
     const p = picked(), m = homeOf(p.c.a), own = p.row === 's' && added(p.c), hush = hushedWhole(p), mute = B(hush ? 'Unmute it' : 'Mute it', muteClip);
-    if (p.row === 'l') return ['This sound follows the video. Split it off to move or trim it on its own.', [B('Split it off', () => $('unlink').onclick(), 1), mute]];
-    if (p.row === 's') return [own ? 'Drag it to where it should play. Drag its ends to trim.' : 'Drag it to move it, or its ends to trim. Its edits go along.', [B('Delete it', dropClip), mute]];
-    return [p.n < 2 ? 'Drag its ends to trim it.' : 'Drag its ends to trim, or the middle to move it.', [...(p.n > 1 ? [B('Delete it', dropClip)] : []), ...(m.sound && !p.c.split ? [mute] : [])]];
+    if (p.row === 'l') return ['This sound follows the video. Pick it up, or split it off, to move it on its own.', [B('Split it off', () => $('unlink').onclick(), 1), mute]];
+    if (p.row === 's') return ['Drag it to any row or moment, or its ends to trim. Its edits go along.', [B('Delete it', dropClip), mute]];
+    return [proj.clips.length + proj.over.length < 2 ? 'Drag its ends to trim it.' : 'Drag it to any row or moment, or its ends to trim.', [...(proj.clips.length + proj.over.length > 1 ? [B('Delete it', dropClip)] : []), ...(m.sound && !p.c.split ? [mute] : [])]];
   }
   if (doc.kind === 'none' && tuning) return [heard().length ? 'Press play, then slide the volume to record the changes.' : 'There’s no sound yet. Add music or a recording.', heard().length ? [B('Mute a part here', () => addNow('sound'), 1), B('Done', () => { tuning = false; ui(); })] : [B('Add sound', () => pickMedia('audio'), 1), B('Done', () => { tuning = false; ui(); })]];
   if (doc.kind === 'none' && sizing) return [proj.view.on ? 'The frame follows your object. Drag it to place it yourself.' : 'Drag the frame, its corners or its sides. Scroll or pinch to zoom.', [B('Done', () => { sizing = false; ui(); }, 1)]];
@@ -1438,7 +1481,7 @@ function guide() {
     const stay = B('Keep it still', () => { commit(); doc.still = true; if (label(doc)) doc.aim = false; touched(); pick(-1); ui(); }), again = go => B(boxy() ? 'Track another' : 'Add another', () => choose(doc.invert ? 'focus' : doc.kind), go);
     if (doc.still && !doc.seen.length) return [`This ${noun()} stays still. Drag it anywhere.`, [B('Make it track something', () => { commit(); doc.still = false; doc.at = T; touched(); ui(); })]];
     if (aiming()) return [`What should the ${noun()} follow? Click it in the video.`, [stay]];
-    if (!doc.seen.length) return [list.length > 1 ? `Track all ${list.length} together, or place more first.` : boxy() ? `Drag to adjust it, then track it${doc.to < hi(doc.from) - 0.05 ? ' to ' + when(doc.to) : ''}. You can place more first.` : `Fit the frame around what the ${noun()} follows, then track it.`, [all(), list.length > 1 ? B('Just this one', trackThis) : stay]];
+    if (!doc.seen.length) return [list.length > 1 ? `Track all ${list.length} together, or place more.` : boxy() ? `Drag to adjust it, then track it${doc.to < hi(doc.from) - 0.05 ? ' to ' + when(doc.to) : ''}. You can place more first.` : `Fit the frame around what the ${noun()} follows, then track it.`, [all(), list.length > 1 ? B('Just this one', trackThis) : stay]];
     const holes = holesOf(doc).filter(h => !h.g[3]?.ok).length; if (holes) return [`Tracked, except ${holes === 1 ? 'one part' : holes + ' parts'} where it was out of sight.`, [B(holes === 1 ? 'Show me' : 'Next one', nextSpot, 1), again()]];
     return [boxy() ? 'Tracked. If it’s ever off, pause there and drag it back.' : 'Tracked. If it’s ever off, pause there and drag its frame back.', [...(list.length ? [all()] : []), again(list.length ? 0 : 1), B('Fix from here', () => { startFix(); ui(); })]];
   }
@@ -1477,7 +1520,7 @@ const ICON = { play: '<svg width="20" height="20" viewBox="0 0 20 20" fill="curr
 let lastClock = '', Z = 1, clipSel = null; // Z = how far the timeline is zoomed in. clipSel = the selected piece: {row, id}, where row is v for video, l for sound that follows it, s for sound of its own
 const inner = () => $('tlin').clientWidth || 1, S = () => inner() / total(); // pixels for one second
 const pc = t => uOf(t) / total() * 100 + '%', wide = s => s / total() * 100 + '%';
-const picked = () => { if (!clipSel) return null; const l = listOf(clipSel.row), i = l.findIndex(c => c.id === clipSel.id); return i < 0 ? null : { row: clipSel.row, i, c: l[i], n: clipSel.row === 's' ? onRow(l[i].row).length : l.length }; };
+const picked = () => { if (!clipSel) return null; const l = listOf(clipSel.row), i = l.findIndex(c => c.id === clipSel.id); return i < 0 ? null : { row: clipSel.row, i, c: l[i], n: clipSel.row === 's' ? onRow(l[i].row).length : clipSel.row === 'o' ? listV(l[i].row).length : l.length }; };
 function showTime() {
   const c = when(T);
   if (Z > 1.7) lastClock = '';
@@ -1497,6 +1540,9 @@ function marks() {
 }
 const uAtX = x => { const r = $('tlin').getBoundingClientRect(); return clamp((x - r.left) / r.width, 0, 1) * total(); };
 const timeAt = e => tOf(uAtX(e.clientX));
+function timeFor(e) { // the same, but always on the clip the selected effect is on
+  const u = uAtX(e.clientX), l = vclips().filter(c => homeOf(c.a) === homeOf(doc.from)); if (!l.length || doc.kind === 'captions') return tOf(u); const far = c => Math.max(0, c.u - u, u - (c.u + c.b - c.a)), c = l.sort((a, b) => far(a) - far(b))[0]; return clamp(c.a + u - c.u, c.a, c.b);
+}
 /* ---------- Frames, scenes and snapping ----------
    Every edge on the timeline sits exactly between two frames: a start is the first frame that's in, an end is the first frame that's out.
    Each file's stamps say when its frames start. scenes = the frames where the picture cuts to something else. */
@@ -1539,7 +1585,7 @@ function sceneMarks() { const l = scenes.filter(t => clipAt(t) >= 0 && uOf(t) > 
 let stuck = null;
 function snapTo(t, also = 0, skip = doc) { // also = the length of what's moving, so either end can catch
   let best = null; if (!snapFree) {
-    const near = 11 / S(), c = [press?.T ?? T, ...scenes]; for (const k of proj.clips) c.push(k.a, k.b); for (const o of proj.items) if (o !== skip && !(o.kind === 'captions')) { c.push(o.from, o.to); for (const g of o.gaps || []) if (!g[2]) c.push(stampAt(g[0], 1), stampAt(g[1], 1)); }
+    const near = 11 / S(), c = [press?.T ?? T, ...scenes]; for (const k of vclips()) c.push(k.a, k.b); for (const o of proj.items) if (o !== skip && !(o.kind === 'captions')) { c.push(o.from, o.to); for (const g of o.gaps || []) if (!g[2]) c.push(stampAt(g[0], 1), stampAt(g[1], 1)); }
     for (const v of c) for (const w of also ? [v, v - also] : [v]) { const d = Math.abs(w - t) * (stuck !== null && Math.abs(v - stuck) < 1e-3 ? 0.6 : 1); if (d < near && (!best || d < best.d)) best = { d, w, v }; } // it holds on a little to what it caught
   }
   if (best && best.v !== stuck) navigator.vibrate?.(8); stuck = best ? best.v : null; snapLine(best ? uOf(best.v) : null); return best ? best.w : stampAt(t);
@@ -1550,21 +1596,22 @@ function snapLine(u) { const l = $('snapline'); l.hidden = u === null; if (u !==
    ticks holds the rows that are ticked on the left: 'v' for the video, 'l' for the sound that follows it, or the row of a sound or an effect. */
 const ticks = new Set();
 const rowItems = row => proj.items.filter(d => d.kind !== 'sound' && d.row === row), mutesOf = () => proj.items.filter(d => d.kind === 'sound');
-const ticked = () => { const ok = new Set(['v', ...audioRows().map(r => r[0]), ...rowsOf().map(r => r[0])]); for (const k of ticks) if (!ok.has(k)) ticks.delete(k); return [...ticks]; };
+const ticked = () => { const ok = new Set([...videoRows(), ...audioRows().map(r => r[0]), ...rowsOf().map(r => r[0])]); for (const k of ticks) if (!ok.has(k)) ticks.delete(k); return [...ticks]; };
 function tick1(row) { ticks.has(row) ? ticks.delete(row) : ticks.add(row); ui(); }
-const scope1 = () => (ticked().length ? 'rows' : doc.kind !== 'none' || (picked() && picked().row !== 'v') ? 'one' : 'all'); // a click on the film moves the line and picks that clip, so there it's still everything, with 'this' beside it
+const scope1 = () => (ticked().length ? 'rows' : doc.kind !== 'none' || (picked() && !isClip(picked())) ? 'one' : 'all'); // a click on the film moves the line and picks that clip, so there it's still everything, with 'this' beside it
 function split(want) { // everything under the line, or just what's ticked or selected
   if (!ready || busyNow() || writing) return; const how = want || scope1(), rows = how === 'rows' ? ticked() : null, e = 0.6 / fps, t = stampAt(T), u = uOf(t), before = snap(); let n = 0, now = null, freed = false;
   if (how === 'one' && doc.kind === 'captions') return splitLine();
-  const video1 = () => { const i = clipAt(t), c = proj.clips[i]; if (!c || t < c.a + e || t > c.b - e) return; const k = { ...c, id: newId(), a: t }; c.b = t; proj.clips.splice(i + 1, 0, k); n++; now = { row: 'v', id: k.id }; };
-  const sound1 = row => { const l = proj.sounds, i = l.findIndex(c => (!row || c.row === row) && u > c.u + e && u < c.u + c.b - c.a - e), c = l[i]; if (!c) return; const k = { ...c, id: newId(), a: c.a + u - c.u, u }; c.b = k.a; l.splice(i + 1, 0, k); n++; now = { row: 's', id: k.id }; };
-  const free1 = () => { const i = clipAt(t), c = proj.clips[i]; if (!c || t < c.a + e || t > c.b - e) return; const row = splitSound([c.id]); if (row) { freed = true; sound1(row); } }; // a clip's own sound can only be cut on its own once it has a row
-  const item1 = d => { const t1 = d.kind === 'sound' ? hereOf(d) : t; if (d.kind === 'captions' || t1 < d.from + e || t1 > d.to - e) return; const k = JSON.parse(JSON.stringify(d)); k.id = newId(); k.n = nextNo(k); k.from = t1; d.to = t1; proj.items.splice(proj.items.indexOf(d) + 1, 0, k); tidy(k); tidy(d); smoothed.delete(d); n++; now = k; };
-  const p = picked();
-  if (how === 'one') { if (p) p.row === 'v' ? video1() : p.row === 's' ? sound1(p.c.row) : free1(); else item1(doc); }
+  const at = c => stampAt(c.a + u - c.u), under = c => u > c.u + e && u < c.u + c.b - c.a - e;
+  const video1 = ok => { for (const c of vclips().filter(c => ok(c) && under(c))) { const o = c.c, t1 = at(c); if (t1 < o.a + e || t1 > o.b - e) continue; const k = { ...o, id: newId(), a: t1 }; if (c.row !== 'v') k.u = o.u + t1 - o.a; o.b = t1; if (c.row === 'v') proj.clips.splice(proj.clips.indexOf(o) + 1, 0, k); else proj.over.push(k); n++; now = { row: c.row === 'v' ? 'v' : 'o', id: k.id }; } };
+  const sound1 = row => { const l = proj.sounds, i = l.findIndex(c => c.row === row && u > c.u + e && u < c.u + c.b - c.a - e), c = l[i]; if (!c) return; const k = { ...c, id: newId(), a: c.a + u - c.u, u }; c.b = k.a; l.splice(i + 1, 0, k); n++; now = { row: 's', id: k.id }; };
+  const free1 = row => { const c = linked().find(c => c.row === row && under(c)); if (!c) return; const r = splitSound([c.id]); if (r) { freed = true; sound1(r); } }; // a clip's own sound can only be cut on its own once it has a row
+  const item1 = d => { const t1 = d.kind === 'sound' ? hereOf(d) : stampAt(hereOf(d)); if (d.kind === 'captions' || t1 < d.from + e || t1 > d.to - e) return; const k = JSON.parse(JSON.stringify(d)); k.id = newId(); k.n = nextNo(k); k.from = t1; d.to = t1; proj.items.splice(proj.items.indexOf(d) + 1, 0, k); tidy(k); tidy(d); smoothed.delete(d); n++; now = k; };
+  const p = picked(), A = audioRows().map(r => r[0]);
+  if (how === 'one') { if (p) isClip(p) ? video1(c => c.id === p.c.id) : p.row === 's' ? sound1(p.c.row) : free1(p.c.row); else item1(doc); }
   else {
-    if (!rows || rows.includes('v')) video1(); else if (rows.includes('l')) free1();
-    for (const [row] of audioRows()) if (row !== 'l' && (!rows || rows.includes(row))) sound1(row); // mutes and volume changes stay on the sound, on both sides of the cut
+    video1(c => !rows || rows.includes(c.row)); if (rows) for (const r of rows) if (isL(r) && !rows.includes(filmOf(r))) free1(r);
+    for (const row of A) if (!rows || rows.includes(row)) sound1(row); // mutes and volume changes stay on the sound, on both sides of the cut
     for (const [row] of rowsOf()) if (!rows || rows.includes(row)) for (const d of rowItems(row)) item1(d);
   }
   if (!n) { restore(before); ui(); return toast('There’s nothing to split at the line. Move it inside ' + (how === 'one' ? 'that piece' : how === 'rows' ? 'a ticked row' : 'the video') + ' first.'); }
@@ -1603,25 +1650,25 @@ function fuse(A, B) { // B comes after A. Returns why it can't be done, or nothi
   A.to = B.to; A.leave = B.leave; smoothed.delete(A); camPaths.delete(A);
 }
 function fuseClip(l, i, row) { // l = pieces in the order they play. The second one is taken out of l
-  const c = l[i], n = l[i + 1], cut = n.a - c.b, e = 1.2 / fps; if (homeOf(c.a) !== homeOf(n.a)) return { no: `Those are two different ${row === 'v' ? 'clips' : 'sounds'}, so they can’t be one.` };
-  if (row !== 'v') { const space = n.u - (c.u + c.b - c.a); if (cut > -e && Math.abs(cut - space) < e * 1.5) { c.b = n.b; l.splice(i + 1, 1); return { back: Math.max(0, cut), out: n }; } return { no: 'These pieces of sound come from different moments, so they can’t be one. They already play one after the other.' }; }
-  if (!!c.split !== !!n.split) return { no: 'One of them has its sound on a row of its own. Put the sound back first, then merge.' };
+  const c = l[i], n = l[i + 1], cut = n.a - c.b, e = 1.2 / fps; if (homeOf(c.a) !== homeOf(n.a)) return { no: `Those are two different ${row === 's' ? 'sounds' : 'clips'}, so they can’t be one.` };
+  if (row !== 's' && !!c.split !== !!n.split) return { no: 'One of them has its sound on a row of its own. Put the sound back first, then merge.' };
+  if (row !== 'v') { const space = n.u - (c.u + c.b - c.a); if (cut > -e && Math.abs(cut - space) < e * 1.5) { c.b = n.b; l.splice(i + 1, 1); return { back: Math.max(0, cut), out: n }; } return { no: 'These pieces come from different moments, so they can’t be one. They already play one after the other.' }; }
   if (cut > -e && !l.some(o => o !== c && o !== n && o.a < n.a - e && o.b > c.b + e)) { c.b = n.b; l.splice(i + 1, 1); return { back: cut > e ? cut : 0 }; }
   return { no: 'These pieces come from different moments of the video, so they can’t be one. They already play one after the other.' };
 }
 const onRow = row => proj.sounds.filter(s => s.row === row).sort((a, b) => a.u - b.u);
 function mergePlan() { // what Merge would do: pairs of neighbours, or null
   const by = l => l.slice().sort((a, b) => a.from - b.from), rows = ticked();
-  if (rows.length) { const out = []; for (const r of rows) if (r === 'v' ? proj.clips.length > 1 : r === 'l' ? false : isAudio(r) ? onRow(r).length > 1 : rowItems(r).length > 1) out.push({ row: r }); return out.length ? { rows: out } : null; }
-  const p = picked(); if (p?.row === 'l') return null; if (p) { const l = p.row === 'v' ? proj.clips : onRow(p.c.row), i = l.indexOf(p.c), at = p.row === 'v' ? uAt(i) : p.c.u; return l.length > 1 ? { clip: p, i: i === 0 ? 0 : i === l.length - 1 ? i - 1 : uOf(T) - at < (p.c.b - p.c.a) / 2 ? i - 1 : i } : null; }
+  if (rows.length) { const out = []; for (const r of rows) if (isVideo(r) ? listV(r).length > 1 : isAudio(r) ? onRow(r).length > 1 : rowItems(r).length > 1) out.push({ row: r }); return out.length ? { rows: out } : null; }
+  const p = picked(); if (p?.row === 'l') return null; if (p) { const l = p.row === 'v' ? proj.clips : p.row === 'o' ? listV(p.c.row) : onRow(p.c.row), i = l.indexOf(p.c), at = p.row === 'v' ? uAt(i) : p.c.u; return l.length > 1 ? { clip: p, i: i === 0 ? 0 : i === l.length - 1 ? i - 1 : uOf(T) - at < (p.c.b - p.c.a) / 2 ? i - 1 : i } : null; }
   if (doc.kind === 'none' || doc.kind === 'captions') return null; const l = by(doc.kind === 'sound' ? mutesOf().filter(d => homeOf(d.from) === homeOf(doc.from)) : rowItems(doc.row)), i = l.indexOf(doc), t = hereOf(doc); if (l.length < 2) return null;
   const a = l[i - 1], b = l[i + 1]; return !a ? { A: doc, B: b } : !b ? { A: a, B: doc } : Math.abs(t - doc.from) < Math.abs(t - doc.to) ? { A: a, B: doc } : { A: doc, B: b };
 }
 function merge() {
   const m = mergePlan(); if (!m || busyNow() || writing) return toast('Select a piece that has another one next to it on the same row, then merge.'); const before = snap(); let done = 0, why = '', back = 0, keep = null; video.pause();
-  const gone = new Set(), pair = (A, B) => { const no = fuse(A, B); if (no) { why = no; return false; } gone.add(B); done++; keep = A; return true; }, clips = (l, row, only) => { for (let i = only ?? 0; i < l.length - 1 && (only === undefined || i === only);) { const r = fuseClip(l, i, row); if (r.no) { why = r.no; i++; } else { if (r.out) proj.sounds.splice(proj.sounds.indexOf(r.out), 1); done++; back += r.back; keep = { row, id: l[i].id }; if (only !== undefined) break; } } };
-  if (m.rows) for (const { row } of m.rows) { if (row === 'v') clips(proj.clips, 'v'); else if (isAudio(row)) clips(onRow(row), 's'); else { const l = rowItems(row).sort((a, b) => a.from - b.from); let A = l[0]; for (const B of l.slice(1)) if (!pair(A, B)) A = B; } }
-  else if (m.clip) clips(m.clip.row === 's' ? onRow(m.clip.c.row) : proj.clips, m.clip.row, m.i); else pair(m.A, m.B);
+  const gone = new Set(), pair = (A, B) => { const no = fuse(A, B); if (no) { why = no; return false; } gone.add(B); done++; keep = A; return true; }, clips = (l, row, only) => { for (let i = only ?? 0; i < l.length - 1 && (only === undefined || i === only);) { const r = fuseClip(l, i, row); if (r.no) { why = r.no; i++; } else { if (r.out) { const l = row === 'o' ? proj.over : proj.sounds; l.splice(l.indexOf(r.out), 1); } done++; back += r.back; keep = { row, id: l[i].id }; if (only !== undefined) break; } } };
+  if (m.rows) for (const { row } of m.rows) { if (isVideo(row)) clips(listV(row), row === 'v' ? 'v' : 'o'); else if (isAudio(row)) clips(onRow(row), 's'); else { const l = rowItems(row).sort((a, b) => a.from - b.from); let A = l[0]; for (const B of l.slice(1)) if (!pair(A, B)) A = B; } }
+  else if (m.clip) clips(m.clip.row === 's' ? onRow(m.clip.c.row) : m.clip.row === 'o' ? listV(m.clip.c.row) : proj.clips, m.clip.row, m.i); else pair(m.A, m.B);
   proj.items = proj.items.filter(d => !gone.has(d)); if (!done) { restore(before); ui(); return toast(why); }
   past.push(before); if (past.length > 60) past.shift(); future = []; lastKey = ''; const i = m.rows ? -1 : proj.items.indexOf(keep); pick(i); if (!m.rows && i < 0) clipSel = keep; for (const d of proj.items) tidy(d); touched(); ui();
   toast((back > 0.02 ? `Merged. The ${clock(back)} that was cut out is back.` : done > 1 ? (m.rows?.length > 1 ? 'Merged the pieces on those rows.' : `Merged ${done + 1} pieces into one.`) : 'Merged into one.') + (why && done ? ' ' + why : ''), true);
@@ -1649,19 +1696,20 @@ for (const n of ['pointerup', 'pointercancel']) $('tl').addEventListener(n, e =>
 let tapped = { k: '', at: 0 }, scrub = null, grab = 0, moveTo = 0, press = null;
 // Which row a pulled bar would land on.
 function aimRow(y) {
-  const rows = [...$('lanes').querySelectorAll('.track')], own = rows.find(r => r.dataset.row === doc.row), over = rows.find(r => { const b = r.getBoundingClientRect(); return y >= b.top - 2 && y < b.bottom + 2; }), o = over && over !== own && proj.items.find(d => d.row === over.dataset.row), ok = o && mixes(o, doc), part = press.pullPart >= 0;
+  const rows = [...($('lanes').querySelector('.lane.on')?.closest('.fx') || $('lanes')).querySelectorAll('.track')], own = rows.find(r => r.dataset.row === doc.row), over = rows.find(r => { const b = r.getBoundingClientRect(); return y >= b.top - 2 && y < b.bottom + 2; }), o = over && over !== own && proj.items.find(d => d.row === over.dataset.row), ok = o && mixes(o, doc), part = press.pullPart >= 0;
   for (const r of rows) r.classList.toggle('into', !!ok && r === over);
   const drop = ok ? over.dataset.row : part || (over !== own && mates(doc).length) ? '' : null; if (press.drop === drop && press.told) return; press.drop = drop; press.told = true;
   toast(ok ? `Let go to put ${part ? 'this part' : 'it'} on the same row as ${title(o)}.` : part ? 'Let go to give this part its own bar.' : drop === '' ? 'Let go to give it its own row.' : 'Drop it on another row to join them.');
 }
 const slide = { e: null }, busyNow = () => phase === 'following' || phase === 'recording';
 $('tl').addEventListener('pointerdown', e => {
-  if (!ready || e.button || scrub || pinch || busyNow() || writing || e.target.closest('.lbin,#flag button,#scenes i,[data-plus]')) return; { const v = e.target.closest('[data-vol]'); if (v) { const a = listed(v); if (a) { e.preventDefault(); return selectClip(...a); } } }
+  if (!ready || e.button || scrub || pinch || busyNow() || writing || e.target.closest('.lbin,#flag button,#scenes i,[data-plus],#addrow')) return; const wide1 = e.shiftKey || e.ctrlKey || e.metaKey; if ((boxing || wide1) && e.target.closest('#lanes')) { e.preventDefault(); if (document.activeElement?.matches('button,input')) document.activeElement.blur(); video.pause(); $('tl').setPointerCapture(e.pointerId); if (!wide1) marked.clear(); if (doc.kind !== 'none' || clipSel) { pick(-1); ui(); } scrub = 'box'; press = { x: e.clientX, y: e.clientY, T, moved: false, scroll: $('lanes').scrollTop, kept: [...marked], hit1: e.target.closest('.lane') }; return; } if (marked.size) { marked.clear(); showMarks(); } { const v = e.target.closest('[data-vol]'); if (v) { const a = listed(v); if (a) { e.preventDefault(); return selectClip(...a); } } }
   if (e.target === $('tl') && e.offsetY > $('tl').clientHeight) return; // the scroll bar
-  const g = e.target.closest('.grip'), cg = e.target.closest('.cutgrip'), l = e.target.closest('.lane'), pt = e.target.closest('.on .pt'), bar = e.target.closest('.span,.nm,.kept'), mult = l && bar && (e.shiftKey || e.ctrlKey || e.metaKey); if (mult) { e.preventDefault(); const d = proj.items[+l.dataset.i]; return tick1(d.kind === 'sound' ? pieceOf(d)?.row || 'v' : d.row); } let cl = e.target.closest('.clip'); video.pause();
+  const g = e.target.closest('.grip'), cg = e.target.closest('.cutgrip'), l = e.target.closest('.lane'), pt = e.target.closest('.on .pt'), bar = e.target.closest('.span,.nm,.kept'), empty = e.target.closest('#lanes') && !e.target.closest('.lane,.clip,.gap'); let cl = e.target.closest('.clip'); video.pause();
   let press0 = null; const under = !cl && e.target.id === 'head' && document.elementsFromPoint(e.clientX, e.clientY).find(q => q.classList?.contains('clip')); if (under && under.classList.contains('on')) cl = under; else if (under) press0 = under; // the playhead stands where the piece was clicked: picking the piece up comes first
   if (document.activeElement?.matches('button,input[type=range],select')) document.activeElement.blur(); // so Delete and the other keys act on what's picked here
-  $('tl').setPointerCapture(e.pointerId); grab = 0; press = { x: e.clientX, y: e.clientY, T, u: uOf(T), moved: false, S: S() };
+  $('tl').setPointerCapture(e.pointerId); grab = 0; press = { x: e.clientX, y: e.clientY, T, u: uOf(T), moved: false, S: S(), scroll: $('lanes').scrollTop, kept: [] };
+  if (empty && !cl && !under) { if (phase === 'armed') phase = 'idle'; scrub = 'box'; e.preventDefault(); return; } // from an empty spot, a box can be drawn around effects
   if (phase === 'armed') phase = 'idle';
   const hole = e.target.closest('.gap:not(.kept)'); if (hole) { if (+l.dataset.i !== proj.sel) pick(+l.dataset.i); const a = +hole.dataset.a, b = +hole.dataset.b; scrub = 'time'; seek(clamp(timeAt(e), Math.min(a + 1 / fps, (a + b) / 2), Math.max(b - 1 / fps, (a + b) / 2))); ui(); return e.preventDefault(); } // straight to where it was lost
   let side1 = null; if (l && bar && +l.dataset.i !== proj.sel) { const d = proj.items[+l.dataset.i], q = d.kind === 'sound' ? segS(d.from, d.to) : seg(d.from, d.to), r = $('tlin').getBoundingClientRect(), x0 = r.left + (d.kind === 'sound' ? Math.min(...q.map(k => k.u)) : uOf(d.from)) * S(), last = q.reduce((a, b) => (b.b > a.b ? b : a)), x1 = r.left + (last.u + last.b - last.a) * S(); if (x1 - x0 > 34) side1 = Math.abs(e.clientX - x0) < 8 ? 'from' : Math.abs(e.clientX - x1) < 8 ? 'to' : null; pick(+l.dataset.i); ui(); press.chosen = true; }
@@ -1673,61 +1721,57 @@ $('tl').addEventListener('pointerdown', e => {
   else if (!cl && e.target.closest('#head,#now')) { scrub = 'time'; grab = $('tlin').getBoundingClientRect().left + uOf(T) * S() - e.clientX; document.body.classList.add('held'); if (press0) press.hit = { row: press0.dataset.row, i: +press0.dataset.i }; } // keep hold of the exact spot that was grabbed
   else {
     const p = picked(); if (cl) press.hit = { row: cl.dataset.row, i: +cl.dataset.i };
-    if (cl && p && p.row === cl.dataset.row && p.i === +cl.dataset.i && (p.row === 's' || (p.row === 'v' && p.n > 1))) { scrub = 'clip'; press.clip = { ...p, u: p.row === 's' ? p.c.u : uAt(p.i) }; } // the selected piece can be picked up and moved
+    if (cl && p && p.row === cl.dataset.row && p.i === +cl.dataset.i && canLift(press.hit)) scrub = 'clip'; // the selected piece can be picked up and moved
     else { scrub = 'time'; goTo(e); }
+    if (cl && canLift(press.hit)) press.hold = setTimeout(() => { if (press && !press.moved && (scrub === 'time' || scrub === 'clip')) lift(slide.e || e); }, 260); slide.e = null;
   }
   e.preventDefault();
 });
 function goTo(e) {
   let t = timeAt({ clientX: e.clientX + grab }); const px = 1 / S();
   if (!doc.dense) { const p = doc.pts.find(p => Math.abs(p.t - t) < 7 * px); if (p) t = p.t + 0.0005; } // snap to set points
-  if (!snapFree) { const near = 6 * px, c = [...scenes, ...proj.clips.slice(1).map(k => k.a)]; for (const d of proj.items) if (!placeless(d)) c.push(d.from, d.to); for (const p of proj.sounds) for (const u of [p.u, p.u + p.b - p.a]) if (u > 0.01 && u < total() - 0.01) c.push(tOf(u)); let best = null; for (const v of c) if (v > 0.01 && v < dur - 0.01 && Math.abs(v - t) < near && (best === null || Math.abs(v - t) < Math.abs(best - t))) best = v; if (best !== null) t = best; snapLine(press?.moved && best !== null ? uOf(best) : null); } // and to scene changes and the ends of things
+  if (!snapFree) { const near = 6 * px, c = [...scenes, ...plan().slice(1).map(k => k.a)]; for (const d of proj.items) if (!placeless(d)) c.push(d.from, d.to); for (const p of proj.sounds) for (const u of [p.u, p.u + p.b - p.a]) if (u > 0.01 && u < total() - 0.01) c.push(tOf(u)); let best = null; for (const v of c) if (v > 0.01 && v < dur - 0.01 && Math.abs(v - t) < near && (best === null || Math.abs(v - t) < Math.abs(best - t))) best = v; if (best !== null) t = best; snapLine(press?.moved && best !== null ? uOf(best) : null); } // and to scene changes and the ends of things
   if (doc.parts) { const near = 5 * px, p = doc.parts.slice(1).find(p => Math.abs(p.t - t) < near); if (p) t = p.t; } // and to where a part starts
-  if (uAtX(e.clientX + grab) >= total() - 1e-3) { const c = proj.clips[proj.clips.length - 1]; t = Math.max(c.a, c.b - 0.5 / fps); }
+  if (uAtX(e.clientX + grab) >= total() - 1e-3) { const l = plan(), c = l[l.length - 1]; t = Math.max(c.a, c.b - 0.5 / fps); }
   seek(stampAt(t, -1));
 }
 function snapU(u, also, skip) { // the same for pieces of sound, which live in the finished video's time
-  const near = snapFree ? 0 : 11 / S(), c = [press.u, 0, total()]; let best = null; proj.clips.forEach((_, i) => c.push(uAt(i))); for (const p of proj.sounds) if (p !== skip) c.push(p.u, p.u + p.b - p.a); for (const t of scenes) if (clipAt(t) >= 0) c.push(uOf(t)); for (const d of proj.items) if (d !== doc && d.kind !== 'captions') for (const q of d.kind === 'sound' ? segS(d.from, d.to) : seg(d.from, d.to)) c.push(q.u, q.u + q.b - q.a);
+  const near = snapFree ? 0 : 11 / S(), c = [press.u, 0, total()]; let best = null; for (const q of vclips()) if (q.c !== skip) c.push(q.u, q.u + q.b - q.a); for (const p of proj.sounds) if (p !== skip) c.push(p.u, p.u + p.b - p.a); for (const t of scenes) if (clipAt(t) >= 0) c.push(uOf(t)); for (const d of proj.items) if (d !== doc && d.kind !== 'captions') for (const q of d.kind === 'sound' ? segS(d.from, d.to) : seg(d.from, d.to)) c.push(q.u, q.u + q.b - q.a);
   for (const v of c) for (const w of also ? [v, v - also] : [v]) if (Math.abs(w - u) < near && (best === null || Math.abs(w - u) < Math.abs(best - u))) best = w; snapLine(best === null ? null : Math.abs(best - u) < near && c.some(v => Math.abs(v - best) < 1e-6) ? best : best + (also || 0)); return best ?? Math.round(u * fps) / fps;
 }
 function dragTo(e) {
   if (scrub === 'time') return goTo(e);
-  if (scrub === 'part') return movePart(press.part, snapTo(timeAt(e), 0, null));
+  if (scrub === 'part') return movePart(press.part, snapTo(timeFor(e), 0, null));
   if (scrub === 'cut') return dragCut(e);
-  if (scrub === 'clip') return dragClip(e);
+  if (scrub === 'clip') return lift(e);
+  if (scrub === 'lift') return dragLift(e);
+  if (scrub === 'box') return dragBox(e);
   if (doc.kind === 'sound') return dragSound(e);
-  if (scrub !== 'bar') return trim(scrub, snapTo(timeAt(e)));
+  if (scrub !== 'bar') return trim(scrub, snapTo(timeFor(e)));
   const A = lo(doc.from), E = hi(doc.from); if (press.len > E - A - 0.05) return seek(tOf(clamp(press.u + (e.clientX - press.x) / S(), 0, total())));
   doc.from = clamp(snapTo(press.from + (e.clientX - press.x) / S(), press.len), A, E - press.len); doc.to = Math.max(stampAt(doc.from + press.len), doc.from + F1()); touched(); lanes(); marks(); showTime(); draw();
 }
 /* Trimming a piece: its end follows the pointer, and everything closes up when you let go. */
-const listOf = row => (row === 'v' ? proj.clips : row === 's' ? proj.sounds : linked());
-const beside = c => { const l = onRow(c.row), i = l.indexOf(c); return [l[i - 1], l[i + 1]]; };
+const listOf = row => (row === 'v' ? proj.clips : row === 'o' ? proj.over : row === 's' ? proj.sounds : linked());
+const beside = (c, film) => { const l = film ? listV(c.row) : piecesOn(c.row), i = l.findIndex(q => q.id === c.id); l.sort((a, b) => a.u - b.u); const k = l.findIndex(q => q.id === c.id); return [l[k - 1], l[k + 1]]; };
 function cutLimits(row, c) {
   const m = homeOf(c.a); let lo = m.off, hi = endOf(m);
-  if (row === 's') { const [p, n] = beside(c); lo = Math.max(lo, c.a - (c.u - (p ? p.u + p.b - p.a : 0))); hi = Math.min(hi, c.b + ((n ? n.u : Math.max(total(), c.u + c.b - c.a)) - (c.u + c.b - c.a))); } // sound has to fit between its neighbours
-  else for (const o of proj.clips) if (o !== c) { if (o.b <= c.a + 1e-3) lo = Math.max(lo, o.b); if (o.a >= c.b - 1e-3) hi = Math.min(hi, o.a); } // no moment is in the video twice
+  if (row === 's' || row === 'o') { const [p, n] = beside(c, row === 'o'); lo = Math.max(lo, c.a - (c.u - (p ? p.u + p.b - p.a : 0))); hi = Math.min(hi, c.b + ((n ? n.u : row === 'o' ? 1e9 : Math.max(total(), c.u + c.b - c.a)) - (c.u + c.b - c.a))); } // sound has to fit between its neighbours
+  if (row !== 's') for (const { c: o } of vclips()) if (o !== c) { if (o.b <= c.a + 1e-3) lo = Math.max(lo, o.b); if (o.a >= c.b - 1e-3) hi = Math.min(hi, o.a); } // no moment is in the video twice
   return [lo, hi];
 }
 function dragCut(e) {
-  const p = press.cut, { c, v, row } = p, [lo, hi] = p.lim ||= cutLimits(row, c); const dx = e.clientX - press.x, out = p.e === 'a' ? Math.max(0, -dx) : Math.max(0, dx), more = row === 's' ? out / press.S : out / press.S + (out / 170) ** 2 * (p.e === 'a' ? v.a - lo : hi - v.b); let t = p.e === 'a' ? v.a + (out ? -more : dx / press.S) : v.b + (out ? more : dx / press.S); // pulling an end back out speeds up, so a lot of cut video is never far away
-  if (row === 'v') { const near = snapFree ? 0 : 11 / press.S, hit = [press.T, ...scenes].reduce((m, x) => (Math.abs(x - t) < near && (m === null || Math.abs(x - t) < Math.abs(m - t)) ? x : m), null); $('tl').classList.toggle('snapped', hit !== null); t = hit ?? stampAt(t); }
+  const p = press.cut, { c, v, row } = p, [lo, hi] = p.lim ||= cutLimits(row, c); const dx = e.clientX - press.x, out = p.e === 'a' ? Math.max(0, -dx) : Math.max(0, dx), more = row !== 'v' ? out / press.S : out / press.S + (out / 170) ** 2 * (p.e === 'a' ? v.a - lo : hi - v.b); let t = p.e === 'a' ? v.a + (out ? -more : dx / press.S) : v.b + (out ? more : dx / press.S); // pulling an end back out speeds up, so a lot of cut video is never far away
+  if (row === 'v' || row === 'o') { const near = snapFree ? 0 : 11 / press.S, hit = [press.T, ...scenes].reduce((m, x) => (Math.abs(x - t) < near && (m === null || Math.abs(x - t) < Math.abs(m - t)) ? x : m), null); $('tl').classList.toggle('snapped', hit !== null); t = hit ?? stampAt(t); }
   else t = v.a + snapU(v.u + t - v.a, 0, c) - v.u;
   p.to = p.e === 'a' ? clamp(t, lo, v.b - F1()) : clamp(t, v.a + F1(), hi); const el = $('tl').querySelector(`.clip[data-row="${row}"][data-i="${p.i}"]`), d = out ? (p.e === 'a' ? -out : out) : (p.to - (p.e === 'a' ? v.a : v.b)) * press.S;
   if (el) { el.classList.add('cutting'); el.style.setProperty('--cl', (p.e === 'a' ? d : 0) + 'px'); el.style.setProperty('--cr', (p.e === 'b' ? -d : 0) + 'px'); el.dataset.len = clock(p.e === 'a' ? v.b - p.to : p.to - v.a); }
-  if (row === 'v') { T = clamp(p.to - (p.e === 'b' ? 0.5 / fps : 0), 0, dur - 0.5 / fps); if (video.seeking) want = T; else video.currentTime = T; draw(); }
+  if (row === 'v' || row === 'o') { T = clamp(p.to - (p.e === 'b' ? 0.5 / fps : 0), 0, dur - 0.5 / fps); if (video.seeking) want = T; else video.currentTime = T; draw(); }
 }
 function setCut(row, i, side, t) {
   const c = listOf(row)[i], [lo, hi] = cutLimits(row, c);
-  if (row === 'v') t = stampAt(t); if (side === 'a') { t = clamp(t, lo, c.b - F1()); if (row === 's') c.u += t - c.a; c.a = t; } else c.b = clamp(t, c.a + F1(), hi);
-  if (row === 'v') { T = side === 'a' ? c.a : Math.max(c.a, c.b - 0.5 / fps); } touched(); seek(T); ui();
-}
-// Moving a piece: the others make room.
-function dragClip(e) {
-  const p = press.clip, dx = e.clientX - press.x, el = $('tl').querySelector(`.clip[data-row="${p.row}"][data-i="${p.i}"]`); if (!el) return; el.classList.add('moving');
-  if (p.row === 's') { const len = p.c.b - p.c.a, [a, b] = beside(p.c); p.to = clamp(snapU(p.u + dx / S(), len, p.c), a ? a.u + a.b - a.a : 0, Math.max(0, (b ? b.u : added(p.c) ? total() - 0.1 + len : 1e9) - len)); el.style.translate = (p.to - p.u) * S() + 'px 0'; return; }
-  el.style.translate = dx + 'px 0'; const u = uAtX(e.clientX); let at = 0; proj.clips.forEach((c, i) => { if (i !== p.i && u > uAt(i) + (c.b - c.a) / 2) at++; }); p.at = at;
-  const others = proj.clips.filter((_, i) => i !== p.i), len = p.c.b - p.c.a; let x = 0; for (const [k, c] of others.entries()) { const q = $('tl').querySelector(`.clip[data-row="v"][data-i="${proj.clips.indexOf(c)}"]`), home = uAt(proj.clips.indexOf(c)), now = x + (k >= at ? len : 0); q.style.translate = (now - home) * S() + 'px 0'; x += c.b - c.a; }
+  if (row !== 's') t = stampAt(t); if (side === 'a') { t = clamp(t, lo, c.b - F1()); if (row !== 'v') c.u += t - c.a; c.a = t; } else c.b = clamp(t, c.a + F1(), hi);
+  if (row !== 's') { T = side === 'a' ? c.a : Math.max(c.a, c.b - 0.5 / fps); } touched(); if (row !== 's') reelIn(); seek(T); ui();
 }
 // Mutes and bleeps sit on a sound, so they're dragged along that sound's own time.
 function dragSound(e) {
@@ -1737,44 +1781,40 @@ function dragSound(e) {
   touched(); if (scrub !== 'bar') seek(tOf(clamp(p.u + doc[scrub] - p.a - (scrub === 'to' ? 0.5 / fps : 0), 0, total()))); lanes(); paintWaves(); showTime();
 }
 $('tl').addEventListener('pointermove', e => {
-  if (!scrub) return; snapFree = e.altKey;
+  if (!scrub) return; snapFree = e.altKey; if (press.hold) { if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5 && scrub === 'time') { clearTimeout(press.hold); press.hold = 0; } else if (!press.moved) slide.e = { clientX: e.clientX, clientY: e.clientY }; }
   if (scrub === 'bar' && !press.moved && doc.kind !== 'sound') { // pulling a bar up or down: on to another row, or a part of it off this one
     const dy = e.clientY - press.y, lane = $('lanes').querySelector('.on'); if (!press.pull && Math.abs(dy) > 16) { press.pull = true; press.pullPart = doc.parts ? partAt(timeAt({ clientX: press.x })) : -1; lane?.classList.add('pulling'); }
     if (press.pull) { const L = $('lanes'), r = L.getBoundingClientRect(); if (e.clientY < r.top + 8) L.scrollTop -= 6; else if (e.clientY > r.bottom - 8) L.scrollTop += 6; if (lane) lane.style.translate = `0 ${dy}px`; aimRow(e.clientY); return; }
   }
-  if (!press.moved) { if (Math.abs(e.clientX - press.x) < 4) return; press.moved = true; if (!['time', 'cut', 'clip'].includes(scrub) && !(scrub === 'bar' && doc.kind !== 'sound' && press.len > hi(doc.from) - lo(doc.from) - 0.05)) { lastKey = ''; commit(); } }
-  slide.e = { clientX: e.clientX };
+  if (!press.moved) { if (['clip', 'box'].includes(scrub) ? Math.hypot(e.clientX - press.x, e.clientY - press.y) < 5 : Math.abs(e.clientX - press.x) < 4) return; press.moved = true; if (!['time', 'cut', 'clip', 'box', 'lift'].includes(scrub) && !(scrub === 'bar' && doc.kind !== 'sound' && press.len > hi(doc.from) - lo(doc.from) - 0.05)) { lastKey = ''; commit(); } }
+  slide.e = { clientX: e.clientX, clientY: e.clientY };
   if (!moveTo) moveTo = requestAnimationFrame(() => { moveTo = 0; if (scrub) { edge(slide.e.clientX); dragTo(slide.e); } }); // once per screen refresh keeps it smooth
 });
 function edge(x) { // near the side of a zoomed-in timeline it scrolls along
-  if (Z <= 1 || scrub === 'cut') return; const v = $('tl'), r = v.getBoundingClientRect(), d = x < r.left + 24 ? x - r.left - 24 : x > r.right - 24 ? x - r.right + 24 : 0; if (!d) return;
+  if (Z <= 1 || scrub === 'cut' || scrub === 'box') return; const v = $('tl'), r = v.getBoundingClientRect(), d = x < r.left + 24 ? x - r.left - 24 : x > r.right - 24 ? x - r.right + 24 : 0; if (!d) return;
   const was = v.scrollLeft; v.scrollLeft += clamp(d, -40, 40) * 0.5; if (v.scrollLeft !== was && !moveTo) moveTo = requestAnimationFrame(() => { moveTo = 0; if (scrub) { edge(slide.e.clientX); dragTo(slide.e); } });
 }
 for (const n of ['pointerup', 'pointercancel']) $('tl').addEventListener(n, e => {
   if (!scrub) return;
   if (moveTo) { cancelAnimationFrame(moveTo); moveTo = 0; if (press.moved) dragTo(e); }
-  const p = press, was = scrub, moved = p.moved, ok = e.type === 'pointerup'; scrub = null; press = null; document.body.classList.remove('held'); stuck = null; snapLine(null);
+  const p = press, was = scrub, moved = p.moved, ok = e.type === 'pointerup'; clearTimeout(p.hold); if (was === 'lift') { press = p; dropLift(ok); scrub = press = null; clearRows(); lanes(); return; } scrub = null; press = null; document.body.classList.remove('held'); stuck = null; snapLine(null);
+  if (was === 'box') { $('box').hidden = true; if (!moved) { if (p.hit1) { const k = markOf(p.hit1); marked.has(k) ? marked.delete(k) : marked.add(k); } else if (!boxing) goTo(e); } else boxing = false; if (marked.size) { ticks.clear(); if (doc.kind !== 'none' || clipSel) pick(-1); } return ui(); }
   if (p.pull) {
     $('toast').hidden = true; const l = $('lanes').querySelector('.pulling'), dy = l?.style.translate; for (const r of $('lanes').querySelectorAll('.into')) r.classList.remove('into'); if (l) { l.classList.remove('pulling'); l.style.translate = ''; stir(l, [{ translate: dy }, {}], 300); }
     if (ok && p.drop !== null && p.drop !== undefined) { if (p.pullPart >= 0) ownTrack(p.pullPart, p.drop); else toRow(p.drop); } ui(); return;
   }
   if ((was === 'from' || was === 'to') && !moved && ok) { if (p.fresh) return ui(); toLine(was, hereOf(doc)); return; }
   if (was === 'cut' && !moved && ok) { const q = p.cut, t = q.row === 's' ? q.c.a + p.u - q.c.u : p.T; if (t > q.c.a + 0.5 / fps && t < q.c.b - 0.5 / fps) { commit(); setCut(q.row, q.i, q.e, t); toast('Trimmed to the line.', true); } else { ui(); toast('Move the line to where it should be cut, then click the end again.'); } return; }
-  if (was === 'cut') { clipKey = ''; if (moved && ok && p.cut.to !== undefined) { lastKey = ''; commit(); setCut(p.cut.row, p.cut.i, p.cut.e, p.cut.to); } else { seek(kept(p.T)); ui(); } return; }
-  if (was === 'clip' && moved) {
-    const q = p.clip; clipKey = ''; if (ok && q.row === 's' && q.to !== undefined) { commit(); q.c.u = q.to; touched(); }
-    else if (ok && q.row === 'v' && q.at !== undefined && q.at !== q.i) { commit(); proj.clips.splice(q.at, 0, proj.clips.splice(q.i, 1)[0]); touched(); toast('Moved. The effects on it went along.', true); }
-    for (const el of $('tl').querySelectorAll('.clip')) el.style.translate = ''; ui(); return;
-  }
+  if (was === 'cut') { clearRows(); if (moved && ok && p.cut.to !== undefined) { lastKey = ''; commit(); setCut(p.cut.row, p.cut.i, p.cut.e, p.cut.to); } else { seek(kept(p.T)); ui(); } return; }
   if (was === 'part' && !moved) seek(doc.parts[p.part].t);
   if (((was === 'bar' && !p.chosen) || was === 'clip') && !moved) goTo(e); else if (was === 'bar' && !moved && doc.kind === 'sound') goTo(e); // a plain click on something selected goes to that moment
-  if (was === 'time' && !moved && p.hit && (p.hit.row !== 'v' || proj.clips.length > 1)) { const k = p.hit.row + p.hit.i, again = tapped.k === k && performance.now() - tapped.at < 650; tapped = { k, at: performance.now() }; if (!ticks.size && (doc.kind === 'none' || again || p.hit.row !== 'v')) selectClip(p.hit.row, p.hit.i); }
+  if (was === 'time' && !moved && p.hit && (!isClip(p.hit) || proj.clips.length + proj.over.length > 1)) { const k = p.hit.row + p.hit.i, again = tapped.k === k && performance.now() - tapped.at < 650; tapped = { k, at: performance.now() }; if (!ticks.size && (doc.kind === 'none' || again || !isClip(p.hit) || p.hit.row === 'o')) selectClip(p.hit.row, p.hit.i); }
   ui(); if (moved && ['from', 'to', 'bar'].includes(was)) catchUp();
 });
 function selectClip(row, i) { pick(-1); sizing = tuning = false; const c = listOf(row)[i]; clipSel = c ? { row, id: c.id } : null; ui(); }
-function listed(v) { const row = v.closest('.atrack').dataset.row, l = audioRows().find(r => r[0] === row)[1], p = l.find(q => homeOf(q.a).id === v.dataset.vol && (goes(q, uOf(T)) || l.filter(o => homeOf(o.a) === homeOf(q.a)).length === 1)) || l.find(q => homeOf(q.a).id === v.dataset.vol); return p && (row === 'l' ? ['l', l.indexOf(p)] : ['s', proj.sounds.indexOf(p)]); }
+function listed(v) { const row = v.closest('.atrack').dataset.row, l = audioRows().find(r => r[0] === row)[1], p = l.find(q => homeOf(q.a).id === v.dataset.vol && (goes(q, uOf(T)) || l.filter(o => homeOf(o.a) === homeOf(q.a)).length === 1)) || l.find(q => homeOf(q.a).id === v.dataset.vol); return p && (proj.sounds.includes(p) ? ['s', proj.sounds.indexOf(p)] : ['l', linked().findIndex(q => q.id === p.id)]); }
 /* Start here, End here, Split: they act on whatever is selected, or on the video itself. */
-const pieceHere = () => { const p = picked(); if (p && p.row !== 'l') return p; const i = Math.max(0, clipAt(T)); return { row: 'v', i, c: proj.clips[i], n: proj.clips.length }; };
+const pieceHere = () => { const p = picked(); if (p && p.row !== 'l') return p; const q = clipOf(T) || vclips()[0], row = q.row === 'v' ? 'v' : 'o'; return { row, i: listOf(row).indexOf(q.c), c: q.c, n: listV(q.row).length }; };
 function trimHere(side) {
   const p = pieceHere(), t = p.row === 's' ? p.c.a + uOf(T) - p.c.u : T; if (t < p.c.a + (side === 'b' ? 0.6 / fps : -1e-3) || t > p.c.b - (side === 'a' ? 0.6 / fps : -1e-3)) return toast('Move the playhead inside that part first.');
   commit(); video.pause(); setCut(p.row, p.i, side, t); toast(p.row === 's' ? `The sound ${side === 'a' ? 'starts' : 'ends'} here now.` : p.n > 1 ? `This part ${side === 'a' ? 'starts' : 'ends'} here now.` : `The video ${side === 'a' ? 'starts' : 'ends'} here now.`, true);
@@ -1796,10 +1836,10 @@ function setEnd(t) {
   touched(); ui(); catchUp();
 }
 function dropClip() {
-  const p = picked(); if (!p || busyNow()) return; if (p.row === 'v' && p.n < 2) return toast('That’s the whole video. Split it first, then delete the part you don’t want.');
-  commit(); video.pause(); const u = p.row === 'v' ? uAt(p.i) : 0, went = p.row === 'v' && proj.items.some(d => { if (d.kind === 'sound') return false; const s = seg(d.from, d.to); return s.length && s.every(q => q.a >= p.c.a - 1e-3 && q.b <= p.c.b + 1e-3) && !seg(d.from, p.c.a).length && !seg(p.c.b, d.to).length; });
-  if (p.row === 'l') proj.clips.find(c => c.id === p.c.id).split = true; else listOf(p.row).splice(p.i, 1);
-  clipSel = null; touched(); if (p.row === 'v') seek(tOf(Math.min(u, total() - 0.5 / fps))); ui(); toast(p.row === 'l' ? 'Took the sound off that clip.' : p.row === 's' ? 'Deleted that sound.' : went ? 'Deleted that part, and the effects on it.' : 'Deleted that part.', true);
+  const p = picked(); if (!p || busyNow()) return; if (isClip(p) && proj.clips.length + proj.over.length < 2) return toast('That’s the whole video. Split it first, then delete the part you don’t want.');
+  commit(); video.pause(); const u = p.row === 'v' ? uAt(p.i) : p.c.u || 0, went = isClip(p) && proj.items.some(d => { if (d.kind === 'sound') return false; const s = seg(d.from, d.to); return s.length && s.every(q => q.a >= p.c.a - 1e-3 && q.b <= p.c.b + 1e-3) && !seg(d.from, p.c.a).length && !seg(p.c.b, d.to).length; });
+  if (p.row === 'l') clipById(p.c.id).split = true; else listOf(p.row).splice(p.i, 1);
+  clipSel = null; touched(); const also = isClip(p) ? reelIn() : ''; if (isClip(p)) seek(tOf(Math.min(u, total() - 0.5 / fps))); ui(); toast((p.row === 'l' ? 'Took the sound off that clip.' : p.row === 's' ? 'Deleted that sound.' : went ? 'Deleted that part, and the effects on it.' : 'Deleted that part.') + also, true);
 }
 const hushedWhole = p => proj.items.find(d => d.kind === 'sound' && Math.abs(d.from - p.c.a) < 0.05 && Math.abs(d.to - p.c.b) < 0.05);
 function muteClip() { const p = picked(); if (!p) return; const old = hushedWhole(p); commit(); if (old) proj.items.splice(proj.items.indexOf(old), 1); else { const d = fresh('sound', p.c.b); d.n = nextNo(d); d.row = d.id; d.hue = 0; d.from = p.c.a; proj.items.push(d); } touched(); ui(); toast(old ? 'Its sound is back on.' : 'That part is silent now.', true); }
@@ -1826,97 +1866,246 @@ $('tlin').addEventListener('keydown', e => {
   if (pt) { const i = +pt.dataset.p; if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); commit(); return dropPart(i); } if (!d) return; e.preventDefault(); e.stopPropagation(); commit('part'); return movePart(i, doc.parts[i].t + d * (e.shiftKey ? 1 : 1 / fps)); }
   if (g) { if (!d) return; e.preventDefault(); e.stopPropagation(); commit(g.dataset.e); trim(g.dataset.e, stampAt(doc[g.dataset.e] + d * (e.shiftKey ? 1 : 1 / fps))); clearTimeout(catchUp.t); catchUp.t = setTimeout(catchUp, 700); }
 });
-$('glV').onclick = () => tick1('v'); $('glRows').addEventListener('click', e => { const b = e.target.closest('.gr'); if (b) tick1(b.dataset.row); }); $('lanes').addEventListener('scroll', () => { $('glAll').style.translate = `0 ${-$('lanes').scrollTop}px`; }, { passive: true });
+$('lanes').addEventListener('scroll', () => { $('glAll').style.translate = `0 ${-$('lanes').scrollTop}px`; }, { passive: true });
 $('tlin').addEventListener('click', e => {
   const l = e.target.closest('.lane'), i = l && +l.dataset.i;
   const v = e.target.closest('[data-vol]'); if (v) { if (e.target.closest('.lbin')) { const a = listed(v); if (a) levelOff(listOf(a[0])[a[1]]); } return; }
+  const c1 = e.target.closest('.clip .lbin')?.closest('.clip'); if (c1) { if (busyNow() || writing) return; selectClip(c1.dataset.row, +c1.dataset.i); return dropClip(); }
   if (e.target.closest('.lbin')) removeAt(i); else if (l && e.target.closest('.nm') && i !== proj.sel && phase === 'idle') { pick(i); ui(); }
 });
-let laneKey = '', clipKey = '';
-const tone = d => (d.kind === 'captions' ? 'words' : d.kind === 'sound' ? 'sound' : 'c' + (d.hue || 0));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]), tone = d => (d.kind === 'captions' ? 'words' : d.kind === 'sound' ? 'k' + homeOf(d.from).hue : 'c' + (d.hue || 0));
 function movePart(i, t) { const lo = Math.max(doc.from, partStart(doc, i - 1)) + 2 / fps, hi = Math.min(doc.to, partEnd(doc, i)) - 2 / fps; doc.parts[i].t = clamp(t, lo, Math.max(lo, hi)); touched(); seek(doc.parts[i].t); lanes(); }
-const rowsOf = () => { const m = new Map(); proj.items.forEach((d, i) => { if (d.kind === 'sound' || !seg(d.from, d.to).length) return; if (!m.has(d.row)) m.set(d.row, []); m.get(d.row).push(i); }); return [...m]; };
-// One bar per object, in as many pieces as the video is cut into there. Objects that share a row lie on top of each other, shortest in front.
+const segOn = (d, g) => (d.kind === 'captions' && g !== 'v' && !d.lines.some(l => seg(l.a, l.b, g).length) ? [] : seg(d.from, d.to, g));
+const rowsOf = g => { const m = new Map(); proj.items.forEach((d, i) => { if (d.kind === 'sound' || !(g ? segOn(d, g) : seg(d.from, d.to)).length) return; if (!m.has(d.row)) m.set(d.row, []); m.get(d.row).push(i); }); return [...m]; };
+/* The timeline is a stack of groups: a row of clips with the visual effects on it, or a row of sound with the edits that hang from it. */
+const use = n => `<svg class="ic"><use href="#i-${n}"/></svg>`, gripHtml = (e, l) => `<div class="grip" data-e="${e}" role="slider" tabindex="0" aria-label="${l}" title="Drag to trim, or click once to trim to the line"></div>`;
+const cutHtml = (what, c, u, ids) => ['a', 'b'].map(e => `<div class="cutgrip" data-e="${e}" ${ids ? `id="cut${e.toUpperCase()}"` : ''} role="slider" tabindex="0" aria-label="${what} ${e === 'a' ? 'starts' : 'ends'} at" aria-valuemin="0" aria-valuemax="${total().toFixed(1)}" aria-valuenow="${(u + (e === 'a' ? 0 : c.b - c.a)).toFixed(1)}" aria-valuetext="${clock(u + (e === 'a' ? 0 : c.b - c.a))}" title="Drag to trim, or click once to trim to the line"></div>`).join('');
+const packed = l => { const ends = []; for (const k of [...l].sort((a, b) => a.x - b.x)) { let i = ends.findIndex(x => x <= k.x + 1e-3); if (i < 0) i = ends.push(0) - 1; ends[i] = k.y; k.line = i; } return ends.length; }; // edits that overlap get a line each
+function filmHtml(row, p, kin) {
+  const many = proj.media.length > 1, n = proj.clips.length + proj.over.length; return vclips().filter(c => c.row === row).map(q => {
+    const kind = row === 'v' ? 'v' : 'o', i = listOf(kind).indexOf(q.c), m = homeOf(q.a), on = p?.row === kind && p.c.id === q.id, w = (q.b - q.a) * S();
+    return `<div class="clip k${m.hue}${on ? ' on' : ''}${kin.clips.has(q.id) ? ' kin' : ''}${n > 1 ? ' many' : ''}" data-row="${kind}" data-i="${i}" style="left:${wide(q.u)};width:${wide(q.b - q.a)}"><i class="band"></i>${many ? `<b class="tag">${codeOf(m)}${w > 130 ? `<span>${esc(m.name)}</span>` : ''}</b>` : ''}${n > 1 && w > 46 ? `<button class="lbin" aria-label="Delete ${clipName(m)}" title="Delete this clip">${use('bin')}</button>` : ''}${on || n === 1 ? cutHtml(n > 1 ? 'This clip' : 'Video', q, q.u, n === 1) : ''}</div>`;
+  }).join('');
+}
+function soundHtml(row, l, p, kin) {
+  const kids = []; proj.items.forEach((d, i) => { if (d.kind !== 'sound') return; const s = segS(d.from, d.to, l); if (s.length) kids.push({ d, i, s, x: s[0].u, y: s[s.length - 1].u + s[s.length - 1].b - s[s.length - 1].a }); });
+  for (const m of new Set(l.map(q => homeOf(q.a)))) if (!flatM(m)) { const L = m.level.pts, bent = L.length > 1 ? [L[0].t, L[L.length - 1].t] : [m.off, endOf(m)], s = segS(bent[0], bent[1], l.filter(q => homeOf(q.a) === m)).filter(q => q.b - q.a > 0.02 && ([q.a + 0.01, (q.a + q.b) / 2, q.b - 0.01].some(t => Math.abs(levelAt(t) - 1) > 0.005) || L.length > 1)); if (s.length) kids.push({ m, s, x: s[0].u, y: s[s.length - 1].u + s[s.length - 1].b - s[s.length - 1].a }); }
+  const cuts = kids.filter(q => q.d), vols = kids.filter(q => q.m), n1 = packed(cuts), lines = n1 + packed(vols), mixed = proj.media.length > 1, L = linked(); for (const q of vols) q.line += n1;
+  const pieces = l.map(c => {
+    const own = !isL(c.row) || proj.sounds.includes(c), mine = added(c), id = own ? 's' : 'l', i = own ? proj.sounds.indexOf(c) : L.findIndex(q => q.id === c.id), on = p && p.row === id && p.c.id === c.id, m = homeOf(c.a), w = (c.b - c.a) * S();
+    return `<div class="clip many k${m.hue}${on ? ' on' : ''}${kin.sounds.has(c.id) ? ' kin' : ''}" data-row="${id}" data-i="${i}" style="left:${wide(c.u)};width:${wide(c.b - c.a)}"><b class="link" title="${mine ? 'Your own sound' : own ? 'Split from ' + clipName(m) + '. The colors match' : 'Follows the video. Pick it up to split it off'}">${use(mine ? 'note' : own ? 'snip' : 'chain')}${mixed && w > 48 ? `<span>${codeOf(m)}</span>` : ''}</b>${w > 52 ? `<button class="lbin" aria-label="Delete this sound" title="${own ? 'Delete this sound' : 'Take the sound off this clip'}">${use('bin')}</button>` : ''}${on && own ? cutHtml('Sound', c, c.u) : ''}</div>`;
+  }).join('');
+  const chips = kids.map(q => {
+    const on = q.d && q.i === proj.sel, last = q.s.length - 1, w = Math.max(...q.s.map(s => s.b - s.a)) * S(), big = q.s.reduce((a, s) => (s.b - s.a > a.b - a.a ? s : a)), what = esc(q.d ? title(q.d) : 'Volume'), say = q.d ? '' : q.m.level.pts.length ? 'changes' : Math.round(q.m.level.v * 100) + '%';
+    return `<div class="lane kid k${(q.d ? homeOf(q.d.from) : q.m).hue}${on ? ' on' : ''}" ${q.d ? `data-i="${q.i}" data-id="${q.d.id}"` : `data-vol="${q.m.id}"`} style="top:${q.line * 24}px">${q.s.map((s, j) => `<div class="span" style="left:${wide(s.u)};width:${wide(s.b - s.a)}">${on && !j ? gripHtml('from', 'Starts at') : ''}${on && j === last ? gripHtml('to', 'Ends at') : ''}</div>`).join('')}<button class="nm${w < 56 ? ' tiny' : w < 112 ? ' short' : ''}" style="left:${wide(big.u)};width:${w > 96 ? `calc(${wide(big.b - big.a)} - 26px)` : wide(big.b - big.a)}">${use(q.d ? (q.d.how === 'bleep' ? 'bleep' : 'sound') : 'level')}<span>${what}</span><em>${say}</em></button>${w > 96 ? `<button class="lbin" aria-label="Delete ${what}" style="left:calc(${wide(big.u + big.b - big.a)} - 24px)">${use('bin')}</button>` : ''}</div>`;
+  }).join('');
+  return { html: `<div class="atrack k${homeOf(l[0].a).hue}" data-row="${row}" style="--lines:${lines}"><div class="sound1"><canvas class="wave"></canvas>${pieces}</div>${lines ? `<div class="kids">${chips}</div>` : ''}</div>`, lines };
+}
+function barHtml(i, p) { // one bar per effect, in as many pieces as the video is cut into there
+  const d = proj.items[i], on = i === proj.sel, first = p.reduce((a, q, k) => (q.a < p[a].a ? k : a), 0), last = p.reduce((a, q, k) => (q.b > p[a].b ? k : a), 0);
+  return `<div class="lane ${tone(d)} ${d.kind === 'captions' ? 'caps' : ''} ${on ? 'on' : ''}" data-i="${i}" data-id="${d.id}">${p.map((_, k) => `<div class="span">${on && k === first ? gripHtml('from', 'Appears at') : ''}${on && k === last ? gripHtml('to', 'Disappears at') : ''}</div>`).join('')}<button class="nm">${use(d.invert ? 'focus' : d.kind)}<span></span><em></em></button><button class="lbin">${use('bin')}</button><div class="cuts"></div>${on ? '<div class="marks"></div>' : ''}</div>`;
+}
+const put1 = (el, k, html) => { if (el[k] === html) return false; const f = el.contains(document.activeElement) && document.activeElement.closest('[data-e]')?.dataset.e; el[k] = html; el.innerHTML = html; if (f) el.querySelector(`.on [data-e="${f}"]`)?.focus({ preventScroll: true }); return true; };
+function clearRows() { for (const e of $('groups').querySelectorAll('*')) { delete e.k1; } for (const e of $('groups').children) delete e.k1; for (const e of $('glGroups').children) delete e.k1; planKey = ''; }
+let shownSel = -1;
 function lanes() {
-  tracksUi();
-  const sh = new Map(proj.items.map(d => [d, seg(d.from, d.to)])), key = proj.sel + proj.items.map(d => d.kind + d.invert + d.row + d.hue + d.how + sh.get(d).length).join();
-  if (key !== laneKey) {
-    laneKey = key; const was = new Map([...$('tl').querySelectorAll('.lane')].map(l => [l.dataset.id, [l.parentElement.offsetTop, l.classList.contains('on')]]));
-    const grip = (e, l) => `<div class="grip" data-e="${e}" role="slider" tabindex="0" aria-label="${l}" title="Drag to trim, or click once to trim to the line"></div>`;
-    const bar = i => {
-      const d = proj.items[i], p = sh.get(d), on = i === proj.sel, first = p.reduce((a, q, k) => (q.a < p[a].a ? k : a), 0), last = p.reduce((a, q, k) => (q.b > p[a].b ? k : a), 0);
-      return `<div class="lane ${tone(d)} ${d.kind === 'captions' ? 'caps' : ''} ${on ? 'on' : ''}" data-i="${i}" data-id="${d.id}">${p.map((_, k) => `<div class="span">${on && k === first ? grip('from', 'Appears at') : ''}${on && k === last ? grip('to', 'Disappears at') : ''}</div>`).join('')}<button class="nm"><svg class="ic"><use href="#i-${d.kind === 'sound' && d.how === 'bleep' ? 'bleep' : d.invert ? 'focus' : d.kind}"/></svg><span></span><em></em></button><button class="lbin"><svg class="ic"><use href="#i-bin"/></svg></button><div class="cuts"></div>${on ? '<div class="marks"></div>' : ''}</div>`;
-    };
-    $('fx').innerHTML = rowsOf().map(([row, l]) => `<div class="track" data-row="${row}">${l.map(bar).join('')}</div>`).join('') || '<p>Text, pictures, covers and zooms go here.</p>';
-    for (const l of $('fx').querySelectorAll('.lane')) { const o = was.get(l.dataset.id), top = l.parentElement.offsetTop; if (!o) { if (was.size || proj.items.length === 1) stir(l, [{ opacity: 0, scale: '.96 .5' }, {}], 340); } else { if (o[0] !== top) stir(l, [{ translate: `0 ${o[0] - top}px` }, {}], 340); if (!o[1] && l.classList.contains('on')) stir(l, [{ filter: 'brightness(1.3)' }, {}], 420); } }
-    const on = $('fx').querySelector('.on')?.parentElement, onTop = on && on.getBoundingClientRect().top - $('lanes').getBoundingClientRect().top + $('lanes').scrollTop; if (on) $('lanes').scrollTop = Math.max(0, Math.min(onTop, Math.max($('lanes').scrollTop, onTop + on.offsetHeight - $('lanes').clientHeight)));
-  }
-  const on1 = ticked(); $('glRows').innerHTML = rowsOf().map(([row, l]) => `<button class="gr ${tone(proj.items[l[0]])}" data-row="${row}" aria-pressed="${on1.includes(row)}" title="Tick to split or merge just this row"><i></i><span></span><b>${l.length > 1 ? l.length : ''}</b></button>`).join(''); rowsOf().forEach(([, l], i) => { $('glRows').children[i].children[1].textContent = title(proj.items[l[0]]); }); $('glAll').style.translate = `0 ${-$('lanes').scrollTop}px`; $('glFx').hidden = !rowsOf().length;
-  $('glV').setAttribute('aria-pressed', on1.includes('v')); $('tl').classList.toggle('tv', on1.includes('v')); for (const t of $('lanes').querySelectorAll('.track')) t.classList.toggle('ticked', on1.includes(t.dataset.row)); sceneMarks();
-  const long = d => proj.items.filter(o => o.row === d.row && o !== d && o.to - o.from > d.to - d.from).length, W1 = S(), kin = kinOf(); $('fx').classList.toggle('some', kin.items.size > 0 || !!(picked() && picked().row === 'v' && proj.clips.length > 1));
-  for (const l of $('fx').querySelectorAll('.lane')) {
-    const i = +l.dataset.i, d = proj.items[i], p = sh.get(d), on = i === proj.sel; l.style.zIndex = on && !mates(d).some(o => o.from > d.from && o.to < d.to) ? 96 : 1 + 2 * long(d) + (on ? 1 : 0); // the selected one's handles stay on top of what it touches
-    l.classList.toggle('kin', kin.items.has(d.id)); l.querySelectorAll('.span').forEach((e, k) => { e.style.left = wide(p[k].u); e.style.width = wide(p[k].b - p[k].a); });
+  const G = groups(), on1 = ticked(), p = picked(), kin = kinOf(), rows = audioRows(), wrap = $('groups'), gut = $('glGroups'), was = new Map([...wrap.querySelectorAll('.lane[data-id]')].map(l => [l.dataset.id, [l.getBoundingClientRect().top, l.classList.contains('on')]])), none = !proj.items.some(d => d.kind !== 'sound'); let tall = 0, fresh1 = false; pruneMarks();
+  for (const w of [wrap, gut]) for (const e of [...w.children]) if (!G.includes(e.dataset.g)) e.remove();
+  G.forEach((g, at) => {
+    let e = [...wrap.children].find(q => q.dataset.g === g), l = [...gut.children].find(q => q.dataset.g === g); const vid = isVideo(g), src = sourcesOf(g), name = proj.names[g], tip = esc(src.map(m => (proj.media.length > 1 ? codeOf(m) + ' ' : '') + m.name).join('\n') + '\nDrag to move this row. Double-click to rename it.');
+    if (!e) { e = document.createElement('div'); e.className = 'grp ' + (vid ? 'vgrp' : 'agrp'); e.dataset.g = g; if (vid) e.innerHTML = `<div class="film"><canvas class="strip" ${g === 'v' ? 'id="strip"' : ''}></canvas><div class="clips"></div></div><div class="fxwrap"><div class="cols"></div><div class="fx"></div></div>`; fresh1 = true; }
+    if (!l) { l = document.createElement('div'); l.dataset.g = g; }
+    if (wrap.children[at] !== e) wrap.insertBefore(e, wrap.children[at] || null); if (gut.children[at] !== l) gut.insertBefore(l, gut.children[at] || null);
+    let under = '', lines = 0; const fx = vid ? rowsOf(g) : [];
+    if (vid) {
+      const n = proj.clips.length + proj.over.length; put1(e.querySelector('.clips'), 'k1', filmHtml(g, p, kin)); put1(e.querySelector('.cols'), 'k1', n > 1 ? vclips().filter(c => c.row === g).map(c => `<i class="k${homeOf(c.a).hue}" style="left:${wide(c.u)};width:${wide(c.b - c.a)}"></i>`).join('') : '');
+      const empty = none && g === 'v', f = e.querySelector('.fx'), key = fx.map(([r, l]) => r + l.map(i => proj.items[i].id + tone(proj.items[i]) + proj.items[i].kind + proj.items[i].invert + (i === proj.sel) + segOn(proj.items[i], g).length).join()).join('|') + proj.items.length;
+      if (f.k2 !== key) { f.k2 = key; f.innerHTML = fx.map(([r, l]) => `<div class="track" data-row="${r}">${l.map(i => barHtml(i, segOn(proj.items[i], g))).join('')}</div>`).join('') || (empty ? '<p>Text, pictures, covers and zooms go here.</p>' : ''); fresh1 = true; }
+      f.classList.toggle('some', kin.items.size > 0 || !!(p && isClip(p) && n > 1)); e.querySelector('.fxwrap').hidden = !fx.length && !empty; e.querySelector('.film').classList.toggle('ticked', on1.includes(g)); tall += 60 + (fx.length || +empty) * 34;
+      under = fx.length ? `<div class="gfx" title="Visual effects on this row"><div class="nest">${use('nest')}</div><div>${fx.map(([r, l]) => { const d = proj.items[l[0]]; return `<button class="gr ${tone(d)}" data-row="${r}" aria-pressed="${on1.includes(r)}" title="Tick to split or merge just this row. Drag to move it. Double-click to rename it"><i></i>${use(d.invert ? 'focus' : d.kind)}<span>${esc(title(d))}</span><b>${l.length > 1 ? l.length : ''}</b></button>`; }).join('')}</div></div>` : empty ? '<div class="gnone"></div>' : '';
+    } else { const s = soundHtml(g, rows.find(r => r[0] === g)[1], p, kin); lines = s.lines; put1(e, 'k1', s.html); e.firstElementChild.classList.toggle('ticked', on1.includes(g)); tall += 42 + lines * 24; under = lines ? `<div class="gk" style="--lines:${lines}">${use('nest')}<span>Sound effects</span></div>` : ''; }
+    // files by the same short names the pieces carry: V1, V2 for pictures, A1 for sounds
+    const code = m => (proj.media.length > 1 ? `<u class="k${m.hue}">${codeOf(m)}</u>` : ''), rest = n => (src.length > n ? `<s>+${src.length - n}</s>` : ''), small = vid ? src.slice(0, 2).map((m, i) => `<small>${code(m)}<q>${esc(m.name)}</q>${i ? rest(2) : ''}</small>`).join('') : src.length === 1 ? `<small>${code(src[0])}<q>${esc(src[0].name)}</q></small>` : `<small>${src.slice(0, 4).map(code).join('')}${rest(4)}</small>`; l.className = 'gg k' + homeOf(piecesOn(g).sort((a, b) => a.u - b.u)[0]?.a ?? 0).hue;
+    put1(l, 'k1', `<div class="ga${vid ? ' vg' : ''}"><button class="gl" ${g === 'v' ? 'id="glV"' : ''} data-row="${esc(g)}" aria-pressed="${on1.includes(g)}" title="${tip}"><i></i><span><b class="ttl">${use(vid ? 'clip' : 'loud')}<em>${esc(name || nameOfRow(g))}</em></b>${small}</span></button><button class="pen" data-pen="${esc(g)}" aria-label="Rename this row" title="Rename this row">${use('pen')}</button><button class="plus" data-plus="${esc(g)}" aria-label="${vid ? 'Add a video or photo to this row' : 'Add sound to this row'}" title="${vid ? 'Add a video or photo to this row' : 'Add sound to this row'}">${use('plus')}</button></div>${under}`);
+  });
+  const need = tall - 58 + 36; if ($('app').dataset.need !== String(need)) { $('app').dataset.need = need; $('app').style.setProperty('--rows', need + 'px'); }
+  $('glAll').style.translate = `0 ${-$('lanes').scrollTop}px`; for (const t of wrap.querySelectorAll('.track')) t.classList.toggle('ticked', on1.includes(t.dataset.row)); sceneMarks();
+  const long = d => proj.items.filter(o => o.row === d.row && o !== d && o.to - o.from > d.to - d.from).length, W1 = S();
+  for (const l of wrap.querySelectorAll('.fx .lane')) {
+    const i = +l.dataset.i, g = l.closest('.grp').dataset.g, d = proj.items[i], p = segOn(d, g), on = i === proj.sel; if (!p.length) continue; l.style.zIndex = on && !mates(d).some(o => o.from > d.from && o.to < d.to) ? 96 : 1 + 2 * long(d) + (on ? 1 : 0); // the selected one's handles stay on top of what it touches
+    l.classList.toggle('kin', kin.items.has(d.id)); l.querySelectorAll('.span').forEach((e, k) => { if (!p[k]) return; e.style.left = wide(p[k].u); e.style.width = wide(p[k].b - p[k].a); });
     const nm = l.querySelector('.nm'), bin = l.querySelector('.lbin'); nm.querySelector('span').textContent = title(d); nm.querySelector('em').textContent = status(d); bin.setAttribute('aria-label', 'Delete ' + title(d));
     // the name keeps to a clear stretch of the bar, the bin to its end
-    const off = placeless(d) ? [] : [...offGaps(d).map(g => [g[0], g[1]]), ...mates(d).filter(o => o.from > d.from && o.to < d.to).map(o => [o.from, o.to]), ...guesses(d).map(h => [h.a, h.b])], free = without(d.from, d.to, off).flatMap(([a, b]) => seg(a, b)), end = p.reduce((a, q) => (q.u + q.b - q.a > a.u + a.b - a.a ? q : a)), endU = end.u + end.b - end.a;
+    const off = placeless(d) ? [] : [...offGaps(d).map(g => [g[0], g[1]]), ...mates(d).filter(o => o.from > d.from && o.to < d.to).map(o => [o.from, o.to]), ...guesses(d).map(h => [h.a, h.b])], free = without(d.from, d.to, off).flatMap(([a, b]) => seg(a, b, g)), end = p.reduce((a, q) => (q.u + q.b - q.a > a.u + a.b - a.a ? q : a)), endU = end.u + end.b - end.a;
     const v0 = Z > 1 ? ($('tl').scrollLeft - 8) / W1 : 0, v1 = Z > 1 ? v0 + $('tl').clientWidth / W1 : 1e9; let best = null; for (const q of free.length ? free : p) { const x = Math.max(q.u, Math.min(v0, q.u + q.b - q.a)), y = Math.min(q.u + q.b - q.a, Math.max(v1, q.u)), w = (y - x) * W1 - (q.u + q.b - q.a > endU - 1e-3 && y > endU - 32 / W1 ? 32 : 0); if (!best || (w > best.w && best.w < 170)) best = { u: x, w }; } // in the part you can see, when zoomed in
-    const tight = (end.b - end.a) * W1 < 66; bin.style.display = tight ? 'none' : ''; bin.style.left = `calc(${wide(endU)} - 32px)`; bin.classList.toggle('over', guesses(d).some(h => h.b > d.to - 4 / W1)); const w = tight && best.w < 40 ? best.w + 32 : best.w; nm.style.left = wide(best.u); nm.style.width = Math.max(0, w) + 'px'; nm.classList.toggle('tiny', w < (d.kind === 'sound' ? 62 : 40)); nm.classList.toggle('short', w < 120);
-    drawCuts(l.querySelector('.cuts'), d, on);
-    for (const g of l.querySelectorAll('.grip')) { const v = uOf(d[g.dataset.e]); g.setAttribute('aria-valuemin', 0); g.setAttribute('aria-valuemax', total().toFixed(1)); g.setAttribute('aria-valuenow', v.toFixed(1)); g.setAttribute('aria-valuetext', clock(v)); }
+    const tight = (end.b - end.a) * W1 < 66; bin.style.display = tight ? 'none' : ''; bin.style.left = `calc(${wide(endU)} - 32px)`; bin.classList.toggle('over', guesses(d).some(h => h.b > d.to - 4 / W1)); const w = tight && best.w < 40 ? best.w + 32 : best.w; nm.style.left = wide(best.u); nm.style.width = Math.max(0, w) + 'px'; nm.classList.toggle('tiny', w < 40); nm.classList.toggle('short', w < 120);
+    drawCuts(l.querySelector('.cuts'), d, on, g);
+    for (const e of l.querySelectorAll('.grip')) { const v = uOf(d[e.dataset.e]); e.setAttribute('aria-valuemin', 0); e.setAttribute('aria-valuemax', total().toFixed(1)); e.setAttribute('aria-valuenow', v.toFixed(1)); e.setAttribute('aria-valuetext', clock(v)); }
+  }
+  if (fresh1 && was.size) for (const l of wrap.querySelectorAll('.lane[data-id]')) { const o = was.get(l.dataset.id), top = l.getBoundingClientRect().top; if (!o) stir(l, [{ opacity: 0, scale: '.96 .5' }, {}], 340); else if (Math.abs(o[0] - top) > 2 && !scrub) stir(l, [{ translate: `0 ${o[0] - top}px` }, {}], 340); }
+  if (shownSel !== proj.sel + (clipSel?.id || '')) { shownSel = proj.sel + (clipSel?.id || ''); const on = wrap.querySelector('.lane.on,.clip.on'), L = $('lanes'); if (on && !scrub) { const e = on.closest('.track,.kids,.film,.sound1') || on, r = e.getBoundingClientRect(), v = L.getBoundingClientRect(); if (r.top < v.top) L.scrollTop -= v.top - r.top + 4; else if (r.bottom > v.bottom) L.scrollTop += r.bottom - v.bottom + 4; } }
+  showMarks(); paintWaves();
+}
+/* What belongs together: a clip, its sound and the effects on it. Selecting one points out the others. */
+function kinOf() {
+  const k = { clips: new Set(), sounds: new Set(), items: new Set() }, p = picked(), V = vclips(); if (V.length < 2 && !(p && proj.sounds.some(s => !added(s)))) return k; let l = [];
+  if (p) { if (p.row === 's' && added(p.c)) return k; l = [[p.c.a, p.c.b]]; } else if (doc.kind !== 'none' && doc.kind !== 'captions') l = [[doc.from, doc.to]]; else return k; const on = (a, b) => l.some(([x, y]) => Math.min(y, b) - Math.max(x, a) > 0.02), clip = p && isClip(p);
+  if (!clip) for (const c of V) if (on(c.a, c.b)) k.clips.add(c.id); if (!p || clip) for (const s of heard()) if (!added(s) && (doc.kind === 'none' || doc.kind === 'sound') && on(s.a, s.b)) k.sounds.add(s.id);
+  if (p) for (const d of proj.items) if (d.kind !== 'captions' && on(d.from, d.to)) k.items.add(d.id); return k;
+}
+function clipsUi() { lastClock = ''; film(); }
+$('glAll').addEventListener('click', e => { const a = e.target.closest('[data-plus]'); if (a) return pickMedia(isVideo(a.dataset.plus) ? 'clip' : 'audio', a.dataset.plus); const n = e.target.closest('[data-pen]'); if (n) return rename(n.dataset.pen, n.previousElementSibling); const b = e.target.closest('.gl[data-row],.gr'); if (!b) return; const r = b.dataset.row; if (e.detail !== 2) return tick1(r); ticks.delete(r); ui(); rename(r, [...$('glAll').querySelectorAll('.gl,.gr')].find(x => x.dataset.row === r) || b); }); // the second click of two renames
+$('addrow').addEventListener('click', e => { const b = e.target.closest('[data-new]'); if (b) pickMedia(b.dataset.new, 'new'); });
+/* ---------- Picking up a piece ----------
+   Hold any clip or sound (or drag the selected one) and it comes loose. A slot shows where it will land.
+   Nothing ever overlaps on a row: where there's no room, the piece gets a row of its own right next to the one aimed at. */
+const roomOn = (l, u, len) => !l.some(q => u < q.u + q.b - q.a - 2e-3 && u + len > q.u + 2e-3);
+const piecesOn = row => (isVideo(row) ? vclips().filter(c => c.row === row) : heard().filter(p => p.row === row));
+const slotEl = $('slot'); // kept by hand: the row it sits in may be redrawn while a piece is in the air
+function canLift(hit) { if (!hit) return false; if (hit.row === 'v') return proj.clips.length > 1 || proj.over.length > 0; return true; }
+function lift(e) {
+  const hit = press.hit, list = listOf(hit.row), c = list[hit.i]; if (!c) return; const el = $('groups').querySelector(`.clip[data-row="${hit.row}"][data-i="${hit.i}"]`), r = el.getBoundingClientRect(), v = $('tl').getBoundingClientRect(), x0 = Math.max(r.left, v.left), x1 = Math.min(r.right, v.right), cv = el.closest('.film,.sound1').querySelector('canvas'), cr = cv.getBoundingClientRect(), k = cv.width / Math.max(1, cr.width);
+  const film = isVideo(hit.row === 'v' ? 'v' : hit.row === 'o' ? c.row : 'x'), len = c.b - c.a, u = hit.row === 'v' ? uAt(hit.i) : c.u, f = $('lift'), g = f.getContext('2d'); if (scrub === 'time') seek(press.T);
+  f.width = Math.max(2, Math.round((x1 - x0) * k)); f.height = Math.max(2, Math.round(r.height * k)); g.fillStyle = getComputedStyle(el).backgroundColor; g.fillRect(0, 0, f.width, f.height); g.drawImage(cv, (x0 - cr.left) * k, 0, f.width, f.height, 0, 0, f.width, f.height);
+  Object.assign(f.style, { width: x1 - x0 + 'px', height: r.height + 'px', left: x0 + 'px', top: r.top + 'px', translate: '0 0' }); f.className = el.className.match(/k\d/)?.[0] || ''; f.hidden = false; el.classList.add('gone'); navigator.vibrate?.(12);
+  scrub = 'lift'; press.moved = true; clipSel = { row: hit.row, id: c.id }; press.lift = { hit, c, id: c.id, el, film, len, u, from: hit.row === 'v' ? 'v' : c.row, linked: hit.row === 'l', dx: x0 - press.x, dy: r.top - press.y, gu: (press.x - r.left) / S(), home: !film && !added(c) ? vclips().filter(q => q.c.split && q.b > c.a + 1e-3 && q.a < c.b - 1e-3) : [] }; document.body.classList.add('lifting'); dragLift(e);
+}
+function dragLift(e) {
+  const L = press.lift, f = $('lift'); f.style.translate = `${e.clientX - press.x}px ${e.clientY - press.y}px`; const G = $('lanes').getBoundingClientRect(); if (e.clientY < G.top + 14) $('lanes').scrollTop -= 7; else if (e.clientY > G.bottom - 14) $('lanes').scrollTop += 7;
+  const raw = (e.clientX - $('tlin').getBoundingClientRect().left) / S() - L.gu, y = e.clientY, all = [...$('groups').children]; let to = null;
+  const beside1 = (row, i) => ({ row: null, i, near: row }); // i = where the new row goes
+  let k = all.findIndex(q => { const r = q.getBoundingClientRect(); return y >= r.top - 3 && y < r.bottom + 3; }); if (k < 0) k = y < all[0].getBoundingClientRect().top ? -1 : all.length;
+  if (k < 0) to = beside1(null, 0); else if (k >= all.length) to = beside1(null, all.length);
+  else {
+    const el = all[k], row = el.dataset.g, head = el.querySelector('.film,.sound1').getBoundingClientRect(), inHead = y >= head.top - 6 && y <= head.bottom + 8, r = el.getBoundingClientRect();
+    if (L.film === isVideo(row) && (inHead || !L.film)) to = { row, i: k };
+    else if (!L.film && isVideo(row) && inHead && L.home.some(c => c.row === row)) to = { row, i: k, back: true };
+    else to = beside1(null, y < (r.top + r.bottom) / 2 ? k : k + 1);
+  }
+  let u = Math.max(0, snapU(raw, L.len, L.c)); if (Math.abs(u - raw) > 11 / S() + 1e-6 && raw > 0) u = Math.max(0, raw); const end = Math.max(0.1, total()); if (!L.film) u = Math.min(u, end - 0.1);
+  if (to.row && !to.back) {
+    if (to.row === 'v' && L.film) { // the film has no holes: a clip goes between two others
+      const others = proj.clips.filter(c => c.id !== L.id); let x = 0, best = null; const seams = [0, ...others.map(c => (x += c.b - c.a))]; seams.forEach((v, i) => { const w = L.from === 'v' ? Math.abs(v - (raw + L.gu)) : Math.min(Math.abs(v - raw), Math.abs(v - (raw + L.gu))); if (!best || w < best.w) best = { w, i, v }; });
+      if (L.from === 'v') { const at = others.filter((c, i) => raw + L.gu > seams[i] + (c.b - c.a) / 2).length; best = { w: 0, i: at, v: seams[at] }; } // moving along the film always fits
+      if (best.w <= 34 / S() || raw >= x - 34 / S()) { to.at = best.i; u = best.v; } else to = { row: null, i: to.i, near: 'v', full: true };
+    } else {
+      const l = piecesOn(to.row).filter(p => p.id !== L.id); if (!roomOn(l, u, L.len)) { // almost fits: close up against the neighbor
+        const slack = 26 / S(), t = l.flatMap(q => [q.u + q.b - q.a, q.u - L.len]).filter(v => v >= -1e-6 && Math.abs(v - u) <= slack && roomOn(l, v, L.len)).sort((a, b) => Math.abs(a - u) - Math.abs(b - u))[0]; if (t !== undefined) u = Math.max(0, t); else to = { row: null, i: L.film ? to.i : to.i + 1, near: to.row, full: true };
+      }
+    }
+  }
+  if (!to.row && L.film) { const E = Math.max(0, ...vclips().filter(c => c.id !== L.id).map(c => c.u + c.b - c.a)); u = Math.min(u, E); } // a clip can't float past the end of everything
+  if (!to.row && !L.film && !to.near && L.from !== 'l' && piecesOn(L.from).length === 1 && !L.linked) { const me = all.findIndex(q => q.dataset.g === L.from); to.same = to.i === me || to.i === me + 1; }
+  L.to = to; L.at = u; showSlot(); snapLine(to.back || to.at !== undefined || snapFree || Math.abs(u - raw) < 1e-6 ? null : [press.u, 0, total(), ...vclips().flatMap(c => [c.u, c.u + c.b - c.a]), ...proj.sounds.flatMap(p => [p.u, p.u + p.b - p.a])].find(v => Math.abs(v - u) < 2e-3 || Math.abs(v - u - L.len) < 2e-3) ?? null);
+}
+function showSlot() { // where it will land
+  const L = press.lift, { to } = L, s = slotEl, n = $('slotrow'), all = [...$('groups').children], w = $('tlin'); for (const q of $('groups').querySelectorAll('.clip')) if (q !== L.el) q.style.translate = '';
+  $('groups').querySelector('.home')?.classList.remove('home'); s.hidden = !to.row || !!to.back; n.hidden = !!to.row || !!to.same; let say = '';
+  if (to.back) { all[to.i].querySelector('.film').classList.add('home'); say = 'Let go to put the sound back with its clip.'; }
+  else if (to.row) {
+    const h = all[to.i].querySelector('.film,.sound1'); if (s.parentElement !== h) h.append(s); s.className = $('lift').className; s.style.left = wide(L.at); s.style.width = wide(L.len);
+    if (to.at !== undefined) { let x = 0; proj.clips.filter(c => c.id !== L.id).forEach((c, i) => { const el = h.querySelector(`.clip[data-i="${proj.clips.indexOf(c)}"]`), at = x + (i >= to.at ? L.len : 0); if (el) el.style.translate = (at - uAt(proj.clips.indexOf(c))) * S() + 'px 0'; x += c.b - c.a; }); }
+    say = to.row === L.from ? '' : L.film ? 'Let go to put it on this row.' : 'Let go to put it on this row. Its edits go along.';
+  } else if (!to.same) {
+    const ref = all[Math.min(to.i, all.length - 1)], r = ref.getBoundingClientRect(), g = $('groups').getBoundingClientRect(); n.className = $('lift').className; n.style.top = (to.i < all.length ? r.top - g.top - 5 : r.bottom - g.top - 1) + 'px'; n.style.left = wide(L.at); n.style.width = wide(L.len);
+    say = to.full ? `No room there, so it gets a row of its own right ${L.film ? 'above' : 'below'}, at this moment.` : 'Let go to give it a row of its own.';
+  }
+  if (say) toast(say); else $('toast').hidden = true;
+}
+function dropLift(ok) {
+  const L = press.lift, { to, c } = L, f = $('lift'); document.body.classList.remove('lifting'); f.hidden = true; slotEl.hidden = $('slotrow').hidden = true; $('lanes').append(slotEl); $('toast').hidden = true; $('groups').querySelector('.home')?.classList.remove('home'); for (const q of $('groups').querySelectorAll('.clip')) { q.style.translate = ''; q.classList.remove('gone'); } snapLine(null); clearRows();
+  const still = !to || (to.row === L.from && (to.at !== undefined ? to.at === proj.clips.indexOf(c) : Math.abs(L.at - L.u) < 1e-3)) || (to.same && Math.abs(L.at - L.u) < 1e-3); if (!ok || still) return ui();
+  lastKey = ''; commit(); const order = groups(); let row = to.row; if (!row && to.same) row = L.from;
+  if (to.back) { relink(L.home.filter(q => q.row === to.row).map(q => q.c)); clipSel = null; touched(); ui(); return toast('The sound follows its clip again.', true); }
+  if (!row) { row = (L.film ? 'o:' : 's:') + newId(); order.splice(to.i, 0, row); }
+  if (L.film) {
+    if (row !== L.from) keepWith(c); if (L.from === 'v') proj.clips.splice(proj.clips.indexOf(c), 1); else proj.over.splice(proj.over.indexOf(c), 1);
+    if (row === 'v') { delete c.u; delete c.row; proj.clips.splice(to.at, 0, c); clipSel = { row: 'v', id: c.id }; } else { c.u = L.at; c.row = row; proj.over.push(c); clipSel = { row: 'o', id: c.id }; }
+  } else { let s = c; if (L.linked) { const r = splitSound([L.id]); s = proj.sounds.find(q => q.row === r); } s.u = L.at; s.row = row; clipSel = { row: 's', id: s.id }; }
+  proj.order = order; touched(); planKey = ''; const also = L.film ? reelIn() : ''; refront(); ui(); toast((L.film ? (row === L.from ? 'Moved. The effects on it went along.' : `Moved to ${to.row ? 'that row' : 'a row of its own'}. Its effects went along.`) : L.linked ? 'Split off from the video, with its edits.' : `Moved${to.row === L.from || to.same ? '' : to.row ? ' to that row' : ' to a row of its own'}, with its edits.`) + also, true);
+}
+function keepWith(c) { // an effect that also covers clips next to this one is cut, so its part can go along
+  for (const d of [...proj.items]) {
+    if (placeless(d) || d.from >= c.b - 1e-3 || d.to <= c.a + 1e-3) continue; const others = vclips().filter(q => q.id !== c.id && q.b > d.from + 1e-3 && q.a < d.to - 1e-3); if (!others.length) continue;
+    const cut = t => { const k = JSON.parse(JSON.stringify(d)); k.id = newId(); k.n = nextNo(k); return k; }; if (d.to > c.b + 1e-3) { const k = cut(); k.from = c.b; d.to = c.b; proj.items.splice(proj.items.indexOf(d) + 1, 0, k); tidy(k); }
+    if (d.from < c.a - 1e-3) { const k = cut(); k.to = c.a; d.from = c.a; proj.items.splice(proj.items.indexOf(d), 0, k); tidy(k); } tidy(d); smoothed.delete(d);
   }
 }
+function relink(clips) { // sound goes back to following its clip
+  for (const c of clips) { c.split = false; proj.sounds = proj.sounds.flatMap(s => (added(s) || s.b <= c.a + 1e-3 || s.a >= c.b - 1e-3 ? [s] : [[s.a, c.a], [c.b, s.b]].filter(([x, y]) => y - x > 0.02).map(([x, y]) => ({ ...s, id: newId(), a: x, b: y, u: s.u + x - s.a })))); }
+}
+function reelIn() { // the video got shorter: sound left past its end comes back in, so it can still be heard and picked up
+  const E = total(); let n = 0; for (const s of [...proj.sounds].sort((a, b) => a.u - b.u)) { if (s.u < E - 0.05) continue; s.u = Math.max(0, E - (s.b - s.a)); n++; if (!roomOn(piecesOn(s.row).filter(q => q.id !== s.id), s.u, s.b - s.a)) { const l = groups(), r = 's:' + newId(); l.splice(l.indexOf(s.row) + 1, 0, r); s.row = r; proj.order = l; } } if (n) touched(); return n ? ' The sound after the end moved in with it.' : '';
+}
+function refront() { // with nothing selected on a clip that's behind another, the screen shows what's in front
+  if (!proj.over.length || !video.paused || phase !== 'idle') return; const u = uOf(T), t = tOf(u); if (clipOf(t)?.id !== clipOf(T)?.id) seek(t);
+}
+/* Moving whole rows: drag one by its name. Between two rows it changes the order, on top of a row it joins that row if there's room. */
+let rowPull = null;
+$('glAll').addEventListener('pointerdown', e => {
+  if (e.button || !ready || busyNow() || writing || e.target.closest('.plus,.pen')) return; const fx = e.target.closest('.gr'), g = e.target.closest('.gg'); if (!g || (!fx && !e.target.closest('.gl'))) return; rowPull = { id: e.pointerId, x: e.clientX, y: e.clientY, g: g.dataset.g, fx: fx?.dataset.row, moved: false };
+});
+addEventListener('pointermove', e => {
+  const p = rowPull; if (!p || e.pointerId !== p.id) return; const dy = e.clientY - p.y; if (!p.moved) { if (Math.abs(dy) < 6) return; p.moved = true; video.pause(); document.body.classList.add('lifting'); const gg = $('glGroups').querySelector(`[data-g="${p.g}"]`); p.el = p.fx ? gg.querySelector(`.gr[data-row="${p.fx}"]`) : gg; p.lane = $('groups').querySelector(p.fx ? `[data-g="${p.g}"] .track[data-row="${p.fx}"]` : `[data-g="${p.g}"]`); p.sib = p.fx ? [...gg.querySelectorAll('.gr')] : [...$('glGroups').children]; p.box = p.sib.map(q => { const r = q.getBoundingClientRect(); return { top: r.top, h: r.height, head: (q.querySelector('.ga') || q).getBoundingClientRect() }; }); p.lanes = p.fx ? [...p.lane.parentElement.children] : [...$('groups').children]; p.k = p.sib.indexOf(p.el); p.el.classList.add('pulled'); p.lane.classList.add('pulled'); }
+  e.preventDefault(); const y = e.clientY; p.join = null; let at = p.box.filter((b, i) => i !== p.k && y > b.top + b.h / 2).length;
+  if (!p.fx) { const j = p.box.findIndex((b, i) => i !== p.k && y > b.head.top + b.head.height * 0.22 && y < b.head.top + b.head.height * 0.78 && isVideo(p.sib[i].dataset.g) === isVideo(p.g)); if (j >= 0) p.join = p.sib[j].dataset.g; } p.at = at;
+  const h = p.box[p.k].h + 6; p.sib.forEach((q, i) => { const o = i - (i > p.k), shift = i === p.k ? dy : p.join ? 0 : i > p.k && o < at ? -h : i < p.k && o >= at ? h : 0; q.style.translate = p.lanes[i].style.translate = `0 ${shift}px`; q.classList.toggle('into', p.sib[i].dataset.g === p.join && !p.fx); p.lanes[i].classList.toggle('into', p.sib[i].dataset.g === p.join && !p.fx); });
+  if (p.join) toast(joinable(p.g, p.join) ? `Let go to put everything on ${nameOfRow(p.join)}.` : `They’d overlap, so it goes right ${isVideo(p.g) ? 'above' : 'below'} ${nameOfRow(p.join)}.`); else $('toast').hidden = true;
+}, { passive: false });
+for (const n of ['pointerup', 'pointercancel']) addEventListener(n, e => {
+  const p = rowPull; if (!p || e.pointerId !== p.id) return; rowPull = null; if (!p.moved) return; for (const q of [...p.sib, ...p.lanes]) { q.style.translate = ''; q.classList.remove('pulled', 'into'); } document.body.classList.remove('lifting'); $('toast').hidden = true; addEventListener('click', x => x.stopPropagation(), { capture: true, once: true }); setTimeout(() => dispatchEvent(new Event('click')), 0);
+  if (n !== 'pointerup') return ui(); if (p.join) return joinRows(p.g, p.join); if (p.at === p.k) return ui(); lastKey = ''; commit();
+  if (p.fx) { const rows = p.sib.map(q => q.dataset.row); rows.splice(p.at, 0, rows.splice(p.k, 1)[0]); const mine = proj.items.filter(d => rows.includes(d.row)), slots = mine.map(d => proj.items.indexOf(d)), next = rows.flatMap(r => mine.filter(d => d.row === r)), sel = doc; slots.forEach((i, k) => { proj.items[i] = next[k]; }); proj.sel = proj.items.indexOf(sel); }
+  else { const l = groups(); l.splice(p.at, 0, l.splice(p.k, 1)[0]); proj.order = l; }
+  clearRows(); touched(); refront(); ui(); toast(p.fx ? 'Moved. Things lower down lie on top.' : isVideo(p.g) && proj.over.length ? 'Moved, with its effects. The highest video row is in front.' : 'Moved, with everything on it.', true);
+});
+function joinable(a, b) { // can everything on row a sit on row b, at the times it has now?
+  const l = piecesOn(b), m = piecesOn(a); if (isVideo(a)) { if (a === 'v') return b !== 'v' && m.every(p => roomOn(l, p.u, p.b - p.a)); if (b === 'v') { const E = uAt(proj.clips.length); return m.length > 0 && Math.abs(Math.min(...m.map(p => p.u)) - E) < 0.05; } } return m.every(p => roomOn(l, p.u, p.b - p.a));
+}
+function joinRows(a, b) {
+  lastKey = ''; commit(); const l = groups(); const name = proj.names[a];
+  if (!joinable(a, b)) { l.splice(l.indexOf(a), 1); l.splice(l.indexOf(b) + (isVideo(a) ? 0 : 1), 0, a); proj.order = l; clearRows(); touched(); refront(); ui(); return toast(`They’d overlap on one row, so it’s right ${isVideo(a) ? 'above' : 'below'} it now.`, true); }
+  if (isVideo(a)) { if (a === 'v') [a, b] = [b, a]; for (const c of listV(a)) { if (b === 'v' && Math.abs(c.u - uAt(proj.clips.length)) < 0.05) { proj.over.splice(proj.over.indexOf(c), 1); delete c.u; delete c.row; proj.clips.push(c); } else if (b !== 'v') c.row = b; } if (b === 'v' && listV(a).length) { const all = [...vclips().filter(c => c.row === 'v'), ...listV(a).map(c => ({ c, u: c.u }))]; for (const q of all) { q.c.u = q.u; q.c.row = a; } proj.over = [...proj.over.filter(c => c.row !== a), ...all.map(q => q.c)]; proj.clips = []; } }
+  else { if (isL(a) && !isL(b)) [a, b] = [b, a]; if (isL(a)) { const r = splitSound(linked().filter(p => p.row === a).map(p => p.id)); for (const s of proj.sounds) if (s.row === r) s.row = b; } for (const s of proj.sounds) if (s.row === a) s.row = b; }
+  proj.names[b] ||= name; if (!proj.names[b]) delete proj.names[b]; clipSel = null; clearRows(); touched(); refront(); ui(); toast('They share a row now, with all their edits.', true);
+}
+/* Names. A row without one of its own is just Video or Audio, with its files listed under it. */
+const clipNo = m => proj.media.filter(o => (o.kind === 'audio') === (m.kind === 'audio')).indexOf(m) + 1, pictures = () => proj.media.filter(m => m.kind !== 'audio').length;
+const codeOf = m => (m.kind === 'audio' ? 'A' : 'V') + clipNo(m);
+const sourcesOf = row => [...new Set([...piecesOn(row)].sort((a, b) => a.u - b.u).map(p => homeOf(p.a)))];
+const nameOfRow = row => proj.names[row] || (isVideo(row) ? 'Video' : 'Audio');
+let naming = null;
+function rename(row, el) { // row = a row of clips or sound, or a row of effects
+  const l = !groups().includes(row) && proj.items.filter(d => d.row === row && !placeless(d)), r = el.getBoundingClientRect(), n = $('namer'); naming = { row, l }; $('newName').value = l ? l[0]?.name || '' : proj.names[row] || ''; $('newName').placeholder = l ? title(l[0]) : isVideo(row) ? 'Video' : 'Audio'; $('namerIc').setAttribute('href', '#i-' + (l ? l[0].kind : isVideo(row) ? 'clip' : 'loud')); n.hidden = false; n.style.left = clamp(r.left, 8, innerWidth - n.offsetWidth - 8) + 'px'; n.style.top = clamp(r.top - 6, 8, innerHeight - n.offsetHeight - 8) + 'px'; $('newName').focus(); $('newName').select();
+}
+function named(ok) {
+  const m = naming; if (!m) return; naming = null; $('namer').hidden = true; const v = $('newName').value.trim().slice(0, 60); if (!ok) return; const was = m.l ? m.l[0]?.name || '' : proj.names[m.row] || ''; if (v === was) return; commit();
+  if (m.l) for (const d of m.l) { if (v) d.name = v; else delete d.name; } else if (v) proj.names[m.row] = v; else delete proj.names[m.row]; clearRows(); touched(); ui();
+}
+$('newName').addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); named(true); } if (e.key === 'Escape') named(false); }); $('newName').addEventListener('blur', () => named(true)); $('namer').addEventListener('submit', e => { e.preventDefault(); named(true); });
+/* ---------- Highlighting several effects at once ---------- */
+const marked = new Set(); let boxing = false; // ids of effects, or 'vol:' and a file for a volume change
+const pruneMarks = () => { for (const k of marked) if (k.startsWith('vol:') ? !proj.media.some(m => 'vol:' + m.id === k && !flatM(m)) : !proj.items.some(d => d.id === k)) marked.delete(k); return marked.size; };
+const markOf = l => (l.dataset.vol ? 'vol:' + l.dataset.vol : proj.items[+l.dataset.i]?.id);
+function dragBox(e) {
+  const L = $('lanes'), r = L.getBoundingClientRect(), b = $('box'); if (e.clientY < r.top + 10) L.scrollTop -= 8; else if (e.clientY > r.bottom - 10) L.scrollTop += 8;
+  const y0 = press.y + press.scroll - L.scrollTop, x0 = clamp(press.x, r.left, r.right), x1 = clamp(e.clientX, r.left, r.right), y1 = clamp(e.clientY, r.top, r.bottom), q = { l: Math.min(x0, x1), r: Math.max(x0, x1), t: Math.min(y0, y1), b: Math.max(y0, y1) }, top = Math.max(q.t, r.top);
+  b.hidden = false; Object.assign(b.style, { left: q.l + 'px', top: top + 'px', width: q.r - q.l + 'px', height: Math.max(0, Math.min(q.b, r.bottom) - top) + 'px' }); marked.clear(); for (const k of press.kept) marked.add(k);
+  for (const l of $('groups').querySelectorAll('.lane')) if ([...l.querySelectorAll('.span')].some(s => { const z = s.getBoundingClientRect(); return z.left < q.r && z.right > q.l && z.top < q.b && z.bottom > q.t; })) marked.add(markOf(l)); showMarks(); coach();
+}
+function showMarks() { for (const l of $('groups').querySelectorAll('.lane')) l.classList.toggle('marked', marked.has(markOf(l))); document.body.classList.toggle('marking', marked.size > 0); }
+function dropMarked() {
+  const n = pruneMarks(); if (!n || busyNow()) return; lastKey = ''; commit(); video.pause(); for (const k of marked) if (k.startsWith('vol:')) proj.media.find(m => 'vol:' + m.id === k).level = freshLevel(); proj.items = proj.items.filter(d => !marked.has(d.id)); marked.clear(); pick(-1); touched(); ui(); toast(`Deleted ${n === 1 ? 'one effect' : n + ' effects'}.`, true);
+}
+$('boxSel').onclick = () => { boxing = !boxing; if (boxing) { video.pause(); pick(-1); ticks.clear(); } else marked.clear(); ui(); }; $('dropMarks').onclick = dropMarked;
 // Parts show as shaded stretches with a divider between them. The one being edited is outlined.
-function drawCuts(el, d, on) {
-  const parts = (d.parts || []).map((p, i) => ({ i, a: Math.max(d.from, partStart(d, i)), b: Math.min(d.to, partEnd(d, i)) })).filter(p => p.b > p.a + 0.01), out = [], put = (tag, a, b, attr, html = '') => { for (const s of seg(a, b)) out.push(`<${tag} ${attr} style="left:${wide(s.u)};width:${tag === 'q' ? `max(8px,${wide(s.b - s.a)})` : wide(s.b - s.a)}" data-a="${a}" data-b="${b}">${html}</${tag}>`); };
+function drawCuts(el, d, on, g) {
+  const parts = (d.parts || []).map((p, i) => ({ i, a: Math.max(d.from, partStart(d, i)), b: Math.min(d.to, partEnd(d, i)) })).filter(p => p.b > p.a + 0.01), out = [], put = (tag, a, b, attr, html = '') => { for (const s of seg(a, b, g)) out.push(`<${tag} ${attr} style="left:${wide(s.u)};width:${tag === 'q' ? `max(8px,${wide(s.b - s.a)})` : wide(s.b - s.a)}" data-a="${a}" data-b="${b}">${html}</${tag}>`); };
   parts.forEach((p, j) => put('b', p.a, p.b, `class="${j % 2 ? 'alt' : ''}${on && p.i === d.part ? ' now' : ''}"`));
   parts.slice(1).forEach((p, j) => { if (clipAt(p.a) >= 0) out.push(`<i class="pt" data-p="${p.i}" ${on ? `role="slider" tabindex="0" aria-label="Part ${j + 2} starts" aria-valuemin="0" aria-valuemax="${total().toFixed(1)}" aria-valuenow="${uOf(p.a).toFixed(1)}" aria-valuetext="${when(p.a)}"` : ''} style="left:${pc(p.a)}"></i>`); });
   if (!placeless(d)) { for (const h of holesOf(d)) put('q', h.a, h.b, `class="gap${h.g[3]?.ok ? ' ok' : ''}${on && T >= h.a && T <= h.b ? ' now' : ''}" title="Out of sight here, so it’s off. Click to fill it in."`); for (const h of guesses(d)) put('q', h.a, h.b, `class="gap kept${on && T >= h.a && T <= h.b ? ' now' : ''}" title="No clear view here, so this part is a guess. Click it to check it, or to turn it off."`, (h.b - h.a) * S() - (h.b > d.to - 32 / S() ? 32 : 0) > 58 ? '<u>Guess</u>' : (h.b - h.a) * S() - (h.b > d.to - 32 / S() ? 32 : 0) > 16 ? '<u>?</u>' : ''); }
   const html = out.join(''); if (el.dataset.h === html) return; const f = el.contains(document.activeElement) ? document.activeElement.dataset.p : null; el.dataset.h = html; el.innerHTML = html; if (f != null) el.querySelector(`.pt[data-p="${f}"]`)?.focus({ preventScroll: true });
 }
-/* The audio rows. Each is one box: the wave, and hanging from it the edits that change that sound. */
-let trackKey = '';
-const packed = l => { const ends = []; for (const k of [...l].sort((a, b) => a.x - b.x)) { let i = ends.findIndex(x => x <= k.x + 1e-3); if (i < 0) i = ends.push(0) - 1; ends[i] = k.y; k.line = i; } return ends.length; }; // edits that overlap get a line each
-function tracksUi() {
-  const p = picked(), rows = audioRows(), html = [], gut = [], many = proj.media.length > 1 || proj.clips.length > 1, on1 = ticked(), kin = kinOf(); let tall = 0;
-  const grip = (e, l) => `<div class="grip" data-e="${e}" role="slider" tabindex="0" aria-label="${l}" title="Drag to trim, or click once to trim to the line"></div>`;
-  for (const [row, l] of rows) {
-    const kids = []; proj.items.forEach((d, i) => { if (d.kind !== 'sound') return; const s = segS(d.from, d.to, l); if (s.length) kids.push({ d, i, s, x: s[0].u, y: s[s.length - 1].u + s[s.length - 1].b - s[s.length - 1].a }); });
-    for (const m of new Set(l.map(q => homeOf(q.a)))) if (!flatM(m)) { const L = m.level.pts, bent = L.length > 1 ? [L[0].t, L[L.length - 1].t] : [m.off, endOf(m)], s = segS(bent[0], bent[1], l.filter(q => homeOf(q.a) === m)).filter(q => q.b - q.a > 0.02 && [q.a + 0.01, (q.a + q.b) / 2, q.b - 0.01].some(t => Math.abs(levelAt(t) - 1) > 0.005) || L.length > 1); if (s.length) kids.push({ m, s, x: s[0].u, y: s[s.length - 1].u + s[s.length - 1].b - s[s.length - 1].a }); }
-    const marks1 = kids.filter(q => q.d), vols = kids.filter(q => q.m), n1 = packed(marks1), n2 = packed(vols), lines = n1 + n2; for (const q of vols) q.line += n1; const own = row !== 'l', mine = own && added(l[0]), k = 'k' + homeOf(l[0].a).hue, name = !own ? 'follows video' : mine ? shortName(homeOf(l[0].a)) : 'from ' + [...new Set(l.map(q => (proj.media.filter(m => m.kind !== 'audio').length > 1 ? clipName(homeOf(q.a)).toLowerCase() : 'video')))].join(', '); tall += 36 + lines * 24 + 4;
-    const pieces = l.map(c => {
-      const i = own ? proj.sounds.indexOf(c) : l.indexOf(c), id = own ? 's' : 'l', on = p && p.row === id && p.c.id === c.id, m = homeOf(c.a);
-      return `<div class="clip many k${m.hue}${on ? ' on' : ''}${kin.sounds.has(c.id) ? ' kin' : ''}" data-row="${id}" data-i="${i}" style="left:${wide(c.u)};width:${wide(c.b - c.a)}"><b class="link" title="${mine ? 'Your own sound' : own ? 'Split from ' + clipName(m) + '. The colors match' : 'Follows the video. Split it to move it on its own'}"><svg class="ic"><use href="#i-${mine ? 'note' : own ? 'snip' : 'chain'}"/></svg></b>${on && own ? ['a', 'b'].map(e => `<div class="cutgrip" data-e="${e}" role="slider" tabindex="0" aria-label="Sound ${e === 'a' ? 'starts' : 'ends'} at" aria-valuemin="0" aria-valuemax="${total().toFixed(1)}" aria-valuenow="${(c.u + (e === 'a' ? 0 : c.b - c.a)).toFixed(1)}" title="Drag to trim, or click once to trim to the line"></div>`).join('') : ''}</div>`;
-    }).join('');
-    const chips = kids.map(q => {
-      const on = q.d && q.i === proj.sel, first = 0, last = q.s.length - 1, w = Math.max(...q.s.map(s => s.b - s.a)) * S(), big = q.s.reduce((a, s) => (s.b - s.a > a.b - a.a ? s : a));
-      const what = q.d ? title(q.d) : 'Volume', say = q.d ? '' : q.m.level.pts.length ? 'changes' : Math.round(q.m.level.v * 100) + '%';
-      return `<div class="lane kid k${(q.d ? homeOf(q.d.from) : q.m).hue}${on ? ' on' : ''}" ${q.d ? `data-i="${q.i}" data-id="${q.d.id}"` : `data-vol="${q.m.id}"`} style="top:${q.line * 24}px">${q.s.map((s, j) => `<div class="span" style="left:${wide(s.u)};width:${wide(s.b - s.a)}">${on && j === first ? grip('from', 'Starts at') : ''}${on && j === last ? grip('to', 'Ends at') : ''}</div>`).join('')}<button class="nm${w < 56 ? ' tiny' : w < 112 ? ' short' : ''}" style="left:${wide(big.u)};width:${w > 96 ? `calc(${wide(big.b - big.a)} - 26px)` : wide(big.b - big.a)}"><svg class="ic"><use href="#i-${q.d ? (q.d.how === 'bleep' ? 'bleep' : 'sound') : 'level'}"/></svg><span>${what}</span><em>${say}</em></button>${w > 96 ? `<button class="lbin" aria-label="Delete ${what}" style="left:calc(${wide(big.u + big.b - big.a)} - 24px)"><svg class="ic"><use href="#i-bin"/></svg></button>` : ''}</div>`;
-    }).join('');
-    html.push(`<div class="atrack ${k}${on1.includes(row) ? ' ticked' : ''}" data-row="${row}" style="--lines:${lines}"><div class="sound1"><canvas class="wave"></canvas>${pieces}</div>${lines ? `<div class="kids">${chips}</div>` : ''}</div>`);
-    gut.push(`<div class="ga ${k}" style="--lines:${lines}"><button class="gl" data-row="${row}" aria-pressed="${on1.includes(row)}" title="Tick to split or merge just this row"><i></i><span>Audio<small></small></span></button>${!gut.length ? '<button class="plus" data-plus="audio" aria-label="Add music or a recording" title="Add music or a recording"><svg class="ic"><use href="#i-plus"/></svg></button>' : ''}${lines ? `<div class="gk"><svg class="ic"><use href="#i-nest"/></svg><span>Sound effects</span></div>` : ''}</div>`); gut.names = [...(gut.names || []), name];
-  }
-  if (!rows.length) { tall += 40; html.push('<div class="atrack none"><button data-plus="audio"><svg class="ic"><use href="#i-plus"/></svg>Add music or a recording</button></div>'); gut.push('<div class="ga" style="--lines:0"><div class="gl"><span>Audio<small></small></span></div></div>'); gut.names = ['none yet']; }
-  const key = html.join(''); if (key !== trackKey) { const f = $('tracks').contains(document.activeElement) && document.activeElement.closest('[data-e]')?.dataset.e; trackKey = key; $('tracks').innerHTML = key; if (f) $('tracks').querySelector(`.on [data-e="${f}"]`)?.focus({ preventScroll: true }); }
-  const g = gut.join(''); if ($('glTracks').dataset.k !== g) { $('glTracks').dataset.k = g; $('glTracks').innerHTML = g; } [...$('glTracks').children].forEach((e, i) => { e.querySelector('small').textContent = gut.names[i]; });
-  const need = tall + 6 + Math.max(1, rowsOf().length) * 34; if ($('app').dataset.need !== String(need)) { $('app').dataset.need = need; $('app').style.setProperty('--rows', need + 'px'); }
-  paintWaves();
-}
-/* What belongs together: a clip, its sound and the effects on it. Selecting one points out the others. */
-function kinOf() {
-  const k = { clips: new Set(), sounds: new Set(), items: new Set() }, p = picked(); if (proj.clips.length < 2 && !(p && proj.sounds.some(s => !added(s)))) return k; let l = [];
-  if (p) { if (p.row === 's' && added(p.c)) return k; l = [[p.c.a, p.c.b]]; } else if (doc.kind !== 'none' && doc.kind !== 'captions') l = [[doc.from, doc.to]]; else return k; const on = (a, b) => l.some(([x, y]) => Math.min(y, b) - Math.max(x, a) > 0.02);
-  if (!(p?.row === 'v')) for (const c of proj.clips) if (on(c.a, c.b)) k.clips.add(c.id); if (!p || p.row === 'v') for (const s of heard()) if (!added(s) && (doc.kind === 'none' || doc.kind === 'sound') && on(s.a, s.b)) k.sounds.add(s.id);
-  if (p) for (const d of proj.items) if (d.kind !== 'captions' && on(d.from, d.to)) k.items.add(d.id); return k;
-}
-function clipsUi() {
-  const p = picked(), n = proj.clips.length, many = proj.media.filter(m => m.kind !== 'audio').length > 1, kin = kinOf(); $('glV').title = 'Tick to split or merge just this row';
-  const v = proj.clips.map((c, i) => { const m = homeOf(c.a), on = p?.row === 'v' && p.i === i; return `<div class="clip k${m.hue}${on ? ' on' : ''}${kin.clips.has(c.id) ? ' kin' : ''}${n > 1 ? ' many' : ''}" data-row="v" data-i="${i}" style="left:${wide(uAt(i))};width:${wide(c.b - c.a)}"><i class="band"></i>${many ? `<b class="tag">${clipName(m)}</b>` : ''}${on || n === 1 ? ['a', 'b'].map(k => `<div class="cutgrip" data-e="${k}" ${n === 1 ? `id="cut${k.toUpperCase()}"` : ''} role="slider" tabindex="0" aria-label="${n > 1 ? 'This clip' : 'Video'} ${k === 'a' ? 'starts' : 'ends'} at" aria-valuemin="0" aria-valuemax="${total().toFixed(1)}" aria-valuenow="${uOf(c[k]).toFixed(1)}" aria-valuetext="${clock(uOf(c[k]))}" title="Drag to trim, or click once to trim to the line"></div>`).join('') : ''}</div>`; }).join('');
-  if (clipKey !== v) { clipKey = v; $('clips').innerHTML = v; $('cols').innerHTML = n > 1 ? proj.clips.map((c, i) => `<i class="k${homeOf(c.a).hue}" style="left:${wide(uAt(i))};width:${wide(c.b - c.a)}"></i>`).join('') : ''; }
-  $('glV').querySelector('small').textContent = many ? `${n} clip${n > 1 ? 's' : ''}` : n > 1 ? n + ' pieces' : ''; lastClock = ''; film();
-}
-$('glTracks').addEventListener('click', e => { if (e.target.closest('[data-plus]')) return pickMedia('audio'); const b = e.target.closest('.gl[data-row]'); if (b) tick1(b.dataset.row); });
-$('tracks').addEventListener('click', e => { if (e.target.closest('[data-plus]')) pickMedia('audio'); });
 const thumbs = new Map(); let thumbJob = 0, filmAt = 0;
 function film() { if (!filmAt) filmAt = requestAnimationFrame(() => { filmAt = 0; paintFilm(); }); }
 function canvasOn(c) { // only what's in view is drawn, however far it's zoomed in
@@ -1924,17 +2113,20 @@ function canvasOn(c) { // only what's in view is drawn, however far it's zoomed 
   if (c.width !== Math.round(w * r)) c.width = Math.round(w * r); if (c.height !== Math.round(h * r)) c.height = Math.round(h * r); const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, w, h); return { g, w, h, off, r };
 }
 function paintFilm() {
-  if (!ready || !$('strip').clientHeight) return; const { g, w, h, off } = canvasOn($('strip')), s = S(), tw = Math.max(24, h * W / H), step = tw / s, miss = [], many = proj.clips.length > 1;
-  proj.clips.forEach((c, i) => {
-    const x0 = uAt(i) * s - off, x1 = x0 + (c.b - c.a) * s; if (x1 < 0 || x0 > w) return; g.save(); g.beginPath(); g.roundRect(x0 + (many && i ? 1 : 0), 0, x1 - x0 - (many && i < proj.clips.length - 1 ? 1 : 0) - (many && i ? 1 : 0), h, many ? 7 : 0); g.clip(); g.fillStyle = '#5b606c'; g.fillRect(x0, 0, x1 - x0, h);
-    for (let k = Math.floor((c.a + Math.max(0, -x0) / s) / step); ; k++) {
-      const x = x0 + (k * step - c.a) * s; if (x > Math.min(w, x1)) break; const t = clamp((k + 0.5) * step, lo(c.a), hi(c.a) - 0.05), f = Math.round(t * 30); let im = thumbs.get(f);
-      if (!im) { miss.push(f); for (const [q, o] of thumbs) if (Math.abs(q - f) < Math.min(step * 45, 150) && (!im || Math.abs(q - f) < Math.abs(im.f - f))) im = o; }
-      if (im) g.drawImage(im, x, 0, tw + 0.5, h);
-    }
-    g.restore();
-  });
-  paintWaves(); if (miss.length && !paintFilmOnly) loadThumbs(miss, tw, h);
+  if (!ready) return; const s = S(), tw = Math.max(24, 52 * W / H), step = tw / s, miss = [], many = proj.clips.length + proj.over.length > 1;
+  for (const e of $('groups').querySelectorAll('.vgrp')) {
+    const cv = e.querySelector('.strip'); if (!cv.clientHeight) continue; const { g, w, h, off } = canvasOn(cv), l = vclips().filter(c => c.row === e.dataset.g), tw = Math.max(24, h * W / H), step = tw / s;
+    l.forEach((c, i) => {
+      const x0 = c.u * s - off, x1 = x0 + (c.b - c.a) * s; if (x1 < 0 || x0 > w) return; g.save(); g.beginPath(); g.roundRect(x0 + (many && i ? 1 : 0), 0, Math.max(1, x1 - x0 - (many ? 1 : 0) - (many && i ? 1 : 0)), h, many ? 7 : 0); g.clip(); g.fillStyle = '#5b606c'; g.fillRect(x0, 0, x1 - x0, h);
+      for (let k = Math.floor((c.a + Math.max(0, -x0) / s) / step); ; k++) {
+        const x = x0 + (k * step - c.a) * s; if (x > Math.min(w, x1)) break; const t = clamp((k + 0.5) * step, lo(c.a), hi(c.a) - 0.05), f = Math.round(t * 30); let im = thumbs.get(f);
+        if (!im) { miss.push(f); for (const [q, o] of thumbs) if (Math.abs(q - f) < Math.min(step * 45, 150) && (!im || Math.abs(q - f) < Math.abs(im.f - f))) im = o; }
+        if (im) g.drawImage(im, x, 0, tw + 0.5, h);
+      }
+      g.restore();
+    });
+  }
+  paintWaves(); if (miss.length && !paintFilmOnly) loadThumbs(miss, tw, 52);
 }
 async function loadThumbs(list, tw, h) {
   const me = ++thumbJob, id = loadId; await new Promise(r => setTimeout(r, 60)); if (me !== thumbJob) return;
@@ -1953,7 +2145,7 @@ let paintFilmOnly = false; const paintAgain = () => { paintFilmOnly = true; pain
 // Each sound as a wave, as loud as it will be in the saved video. Silenced parts are shaded.
 function paintWaves() {
   if (!ready) return; const s = S();
-  for (const el of $('tracks').querySelectorAll('.atrack[data-row]')) {
+  for (const el of $('groups').querySelectorAll('.atrack[data-row]')) {
     const l = audioRows().find(r => r[0] === el.dataset.row)?.[1]; if (!l) continue; const { g, w, h, off } = canvasOn(el.querySelector('canvas')), cols = [...el.querySelectorAll('.clip')].map(c => getComputedStyle(c).color), ink = getComputedStyle(el).color;
     l.forEach((p, i) => {
       const peaks = files.get(homeOf(p.a).id)?.peaks, x0 = Math.max(0, p.u * s - off), x1 = Math.min(w, (p.u + p.b - p.a) * s - off), n = Math.max(1, 3 / s * 100 | 0), base = lo(p.a); if (x1 <= x0) return; const mid = h / 2;
@@ -2248,7 +2440,7 @@ $('menu').addEventListener('click', e => { const k = e.target.closest('button')?
 addEventListener('pointerdown', e => { if (!$('menu').hidden && !e.target.closest('#menu,#hideBtn')) closeMenu(); }, true);
 $('row').addEventListener('change', e => toRow(e.target.value));
 $('dup').onclick = $('dupe').onclick = () => copyAt(proj.sel);
-$('del').onclick = $('bin').onclick = () => { remove(); over.focus({ preventScroll: true, focusVisible: false }); };
+$('del').onclick = $('bin').onclick = () => { if (picked()) return dropClip(); remove(); over.focus({ preventScroll: true, focusVisible: false }); };
 $('clear').onclick = () => { commit(); const p = textAt(T); Object.assign(doc, { x: p.x, y: p.y, pts: [], seen: [], dense: true }); delete doc.parts; delete doc.part; if (boxy()) { doc.box.x = p.x; doc.box.y = p.y; } doc.gaps = []; doc.at = T; mend = null; phase = 'idle'; touched(); ui(); };
 async function loadFont() { try { await document.fonts.load(`${weight(doc)} 40px "${FONTS[doc.font][1]}"`, doc.text || 'A'); } catch {} draw(); }
 const loadFonts = () => Promise.all(proj.items.filter(d => d.kind === 'text' || d.kind === 'captions').map(d => document.fonts.load(`${weight(d)} 40px "${FONTS[d.font][1]}"`, d.text || 'A').catch(() => {}))).then(draw);
@@ -2266,7 +2458,13 @@ function partUi() {
   $('rowGlide').hidden = $('partDrop').hidden = !i; $('partBtns').hidden = n < 2; for (const b of $('glide').children) b.setAttribute('aria-pressed', (b.dataset.v === 'cut') === !!doc.parts?.[i].cut);
 }
 const can0 = () => proj.items.filter(d => !placeless(d));
+let nearDoc = null; // an effect belongs to its clip: moving the line to another clip lets go of it, and picking it brings the line back
+function keepClose() {
+  if (doc.kind === 'none' || placeless() || !video.paused || phase !== 'idle' || adding || tool || homeOf(T) === homeOf(doc.from)) return void (nearDoc = doc);
+  if (doc === nearDoc) return pick(-1); nearDoc = doc; const c = vclips().find(c => c.b > doc.from + 1e-3 && c.a < doc.to - 1e-3); if (c) seek(Math.min(Math.max(c.a, doc.from) + 0.5 / fps, c.b - 0.5 / fps));
+}
 function ui() {
+  if (ready) { keepClose(); refront(); }
   const busy = phase === 'following' || phase === 'recording' || !!writing, c = boxy(), has = doc.kind !== 'none';
   const v = (id, x) => { if ($(id).value !== String(x)) $(id).value = x; };
   for (const k of ['text', 'font', 'color', 'smooth', 'level', 'fill', 'track', 'lead', 'edge', 'backA', 'round', 'pad', 'alpha', 'shade']) v(k, doc[k]);
@@ -2278,7 +2476,7 @@ function ui() {
   $('text').style.fontFamily = `"${FONTS[doc.font][1]}", system-ui`; $('rowEdge').hidden = doc.behind !== 'edge'; for (const i of ['rowBackA', 'rowRound', 'rowPad']) $(i).hidden = doc.behind !== 'box'; $('rowShade').hidden = doc.shadow === 'none';
   $('wipe').hidden = proj.items.length < 2 || has || tuning || sizing || !!picked(); $('allFaces').hidden = !(doc.face && proj.items.filter(o => o.face).length > 1);
   $('ear').hidden = !hasSound; for (const id of ['mode', 'behind', 'align', 'shadow', 'speed', 'kind', 'shape', 'enter', 'leave', 'how', 'spot']) for (const b of $(id).children) { b.setAttribute('aria-pressed', b.dataset.v == doc[id]); b.disabled = busy; }
-  $('props').hidden = !has; $('none').hidden = has; $('del').hidden = !has; const pa = picked(), snd = !has && (pa ? pa.row !== 'v' : tuning), vid = !has && pa?.row === 'v'; $('kindName').textContent = has ? title(doc) : pa ? (pa.row === 'v' ? (proj.media.length > 1 ? clipName(homeOf(pa.c.a)) : 'Video') : added(pa.c) ? shortName(homeOf(pa.c.a)) : 'Sound of ' + (proj.media.filter(m => m.kind !== 'audio').length > 1 ? clipName(homeOf(pa.c.a)).toLowerCase() : 'the video')) : tuning ? 'Sound' : sizing ? 'Crop' : 'Effects'; $('soundSec').hidden = !snd; $('clipSec').hidden = !vid; $('list').hidden = !has && (snd || vid || sizing); { const tg = snd || vid ? theSound() : null, back = joined(), off = pa ? pa.row !== 's' && !pa.c.split && homeOf(pa.c.a).sound : linked().length > 0;
+  $('props').hidden = !has; $('none').hidden = has; $('del').hidden = !has && !(picked() && !(isClip(picked()) && proj.clips.length + proj.over.length < 2)); const pa = picked(), snd = !has && (pa ? !isClip(pa) : tuning), vid = !has && !!pa && isClip(pa); $('kindName').textContent = has ? title(doc) : pa ? (isClip(pa) ? (proj.media.length > 1 ? clipName(homeOf(pa.c.a)) : 'Video') : added(pa.c) ? shortName(homeOf(pa.c.a)) : 'Sound of ' + (proj.media.filter(m => m.kind !== 'audio').length > 1 ? clipName(homeOf(pa.c.a)).toLowerCase() : 'the video')) : tuning ? 'Sound' : sizing ? 'Crop' : 'Effects'; $('soundSec').hidden = !snd; $('clipSec').hidden = !vid; $('list').hidden = !has && (snd || vid || sizing); { const tg = snd || vid ? theSound() : null, back = joined(), off = pa ? pa.row !== 's' && !clipById(pa.c.id)?.split && homeOf(pa.c.a).sound : linked().length > 0;
     for (const id of ['unlink', 'unlink2']) { $(id).hidden = !(back.length || off); $(id).textContent = back.length ? 'Put the sound back with the video' : 'Split the sound from the video'; }
     if (snd) { $('volBox').hidden = $('soundBtns').hidden = !tg; $('volReset').hidden = !tg || flatM(homeOf(tg.a)); $('volOf').textContent = tg ? (added(tg) ? 'of ' + shortName(homeOf(tg.a)) : proj.media.length > 1 || proj.sounds.length ? 'of ' + (proj.media.filter(m => m.kind !== 'audio').length > 1 ? clipName(homeOf(tg.a)).toLowerCase() : 'the video’s own sound') : 'in the video') : ''; if (tg) showLevel(); $('mixBox').hidden = !(pa?.row === 's' && added(pa.c)); if (!$('mixBox').hidden) for (const b of $('mixMode').children) b.setAttribute('aria-pressed', b.dataset.v === (pa.c.mode || 'over')); }
     if (vid) { const m = homeOf(pa.c.a), odd = Math.abs((turnOf(m).q % 2 ? m.h / m.w : m.w / m.h) / (W / H) - 1) > 0.012 && m !== main(); $('clipFile').textContent = m.name; $('fitBox').hidden = !odd; for (const b of $('fitClip').children) b.setAttribute('aria-pressed', b.dataset.v === m.fit); $('clipNote').textContent = m.kind === 'image' ? 'Drag its end on the timeline to change how long it shows.' : `${clock(pa.c.b - pa.c.a)} of ${clock(m.len)} used.`; } }
@@ -2288,7 +2486,7 @@ function ui() {
   $('bin').setAttribute('aria-label', 'Delete ' + title(doc)); document.body.classList.toggle('placing', !!tool);
   $('kindIcon').style.display = has ? '' : 'none'; if (has) $('kindIcon').firstElementChild.setAttribute('href', '#i-' + (doc.invert ? 'focus' : doc.kind));
   $('modeSay').textContent = HOW[doc.mode][+c].replace('cover', doc.kind === 'zoom' ? 'zoom' : 'cover'); const caps = doc.kind === 'captions'; $('textLook').hidden = doc.kind !== 'text' && !caps; $('text').hidden = caps; $('rowTurn1').hidden = caps; $('fxLook').hidden = !label(doc); $('zoomLook').hidden = doc.kind !== 'zoom'; $('soundLook').hidden = doc.kind !== 'sound'; $('capLook').hidden = !caps; $('moveLook').hidden = placeless(); if (caps) capUi();
-  $('shapeSec').hidden = has || !sizing; if (sizing) cropUi();
+  $('marksSec').hidden = !marked.size; if (marked.size) { $('kindName').textContent = `${marked.size} highlighted`; $('soundSec').hidden = $('clipSec').hidden = $('list').hidden = $('hint').hidden = $('wipe').hidden = true; } $('boxSel').setAttribute('aria-pressed', boxing); $('boxSel').disabled = !ready || busy; $('shapeSec').hidden = has || !sizing; if (sizing) cropUi();
   $('rowKeep').hidden = !can0().length || !(proj.view.w < 0.999 || proj.view.h < 0.999); const can = proj.items.filter(d => !placeless(d)), ks = can.map(d => d.id + title(d)).join('|') + proj.view.on; if ($('keepOn').dataset.k !== ks) { $('keepOn').dataset.k = ks; $('keepOn').replaceChildren(...[{ id: '', t: 'Nothing, I’ll drag it' }, ...can.map(d => ({ id: d.id, t: title(d) }))].map(o => { const e = document.createElement('option'); e.value = o.id; e.textContent = o.t.slice(0, 40); return e; })); $('keepOn').value = can.some(d => d.id === proj.view.on) ? proj.view.on : ''; }
   { const l = has && !caps ? proj.items.filter((o, i) => o !== doc && mixes(o, doc) && proj.items.findIndex(p => p !== doc && p.row === o.row) === i) : []; $('rowRow').hidden = !l.length; const ks = doc.id + doc.row + l.map(o => o.row + title(o)).join('|'); if ($('row').dataset.k !== ks) { $('row').dataset.k = ks; $('row').replaceChildren(...[{ v: '', t: 'Its own' }, ...l.map(o => ({ v: o.row, t: 'With ' + title(o) }))].map(o => { const e = document.createElement('option'); e.value = o.v; e.textContent = o.t.slice(0, 40); return e; })); } $('row').value = l.some(o => o.row === doc.row) ? doc.row : ''; }
   $('rowInside').hidden = doc.kind !== 'text' || doc.mode !== 'follow'; $('rowRefind').hidden = doc.mode !== 'follow'; $('fitScene').hidden = !scenes.length || placeless(); $('dup').hidden = !has || caps; $('picLook').hidden = doc.kind !== 'image'; $('rowPfill').hidden = doc.pic[0] !== 's'; $('coverLook').hidden = !cover();
@@ -2323,11 +2521,11 @@ addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && !typing && e.key.toLowerCase() === 'd' && doc.kind !== 'none') { e.preventDefault(); return copyAt(proj.sel); }
   if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === 'Escape' && phase === 'armed') { phase = 'idle'; return ui(); }
-  if (e.key === 'Escape' && phase === 'idle') { if (tool) tool = pen = null; else if (mend?.fix) mend = null; else if (ticks.size) ticks.clear(); else if (doc.kind === 'none' && !clipSel && !picking) sizing = tuning = false; else pick(-1); return ui(); }
+  if (e.key === 'Escape' && phase === 'idle') { if (tool) tool = pen = null; else if (mend?.fix) mend = null; else if (marked.size || boxing) { marked.clear(); boxing = false; } else if (ticks.size) ticks.clear(); else if (doc.kind === 'none' && !clipSel && !picking) sizing = tuning = false; else pick(-1); return ui(); }
   const quick = { i: () => setStart(T), o: () => setEnd(T), s: () => split(), m: merge, t: () => { const g = coach.acts?.find(a => /^(Track|Keep tracking)/.test(a.t)); g?.f(); } }[e.key.toLowerCase()];
   if (quick && ready && phase === 'idle') { e.preventDefault(); return quick(); }
   if (e.key === ' ' && !/^(BUTTON|INPUT)$/.test(el.tagName)) { e.preventDefault(); return play(); }
-  if ((e.key === 'Delete' || e.key === 'Backspace') && !el.closest('button')) { e.preventDefault(); return picked() ? dropClip() : remove(); }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && !el.closest('button')) { e.preventDefault(); return marked.size ? dropMarked() : picked() ? dropClip() : remove(); }
   if ((e.key === '+' || e.key === '=' || e.key === '-') && ready) { e.preventDefault(); return setZoom(e.key === '-' ? Z / 1.8 : Z * 1.8); }
   const a = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
   if (!a || !ready || el.type === 'range') return;
@@ -2348,7 +2546,7 @@ async function load(blob, name, opts = {}) {
   file = blob; isSample = !!opts.sample; video.pause(); video.clear(); for (const a of tapes.values()) { a.pause(); a.removeAttribute('src'); } tapes.clear(); const vid = reel1; for (const f of files.values()) URL.revokeObjectURL(f.url); files.clear();
   $('name').textContent = isSample ? 'Sample clip. Try it, then open your own.' : name; fileName = name;
   $('say').textContent = 'Opening ' + (isSample ? 'the sample clip' : name) + '…'; lastGuide = ''; $('acts').replaceChildren(); $('drop').hidden = true; $('toast').hidden = true;
-  first = newMedia(name, 'video', 0, 1); proj = { ...proj, items: [], sel: -1, media: [first], clips: [{ id: '0', a: 0, b: 1 }], sounds: [] }; doc = fresh('none', 1); vid.src = URL.createObjectURL(blob); files.set(first.id, { blob, url: vid.src, el: vid }); thumbs.clear(); clipSel = null; tuning = false; ticks.clear(); scenes = [];
+  first = newMedia(name, 'video', 0, 1); proj = { ...proj, items: [], sel: -1, media: [first], clips: [{ id: '0', a: 0, b: 1 }], over: [], order: [], names: {}, sounds: [] }; marked.clear(); boxing = false; doc = fresh('none', 1); vid.src = URL.createObjectURL(blob); files.set(first.id, { blob, url: vid.src, el: vid }); thumbs.clear(); clipSel = null; tuning = false; ticks.clear(); scenes = [];
   try {
     await new Promise((ok, no) => { vid.onloadeddata = ok; vid.onerror = () => no(new Error('unplayable')); setTimeout(() => (vid.readyState ? ok() : no(new Error('slow'))), 20000); });
     if (!vid.videoWidth) throw new Error('nopicture');
@@ -2366,7 +2564,7 @@ async function load(blob, name, opts = {}) {
   try { const m = await reader(first); first.sound = !!(await m.input.getPrimaryAudioTrack()); const st = await m.track.computePacketStats(120); if (st.averagePacketRate > 1) first.fps = clamp(st.averagePacketRate, 5, 240); } catch (e) { console.warn(e); }
   if (id !== loadId) return; video.add(first.id, vid, 0, dur); if (ears) wire(vid); axis = dur; proj.media = [first]; settleMedia();
   if (id !== loadId) return;
-  still0.width = 1; proj = { items: [], sel: -1, media: [first], clips: wholeVideo(), sounds: [], turn: { q: 0, flip: false }, view: wholeView() }; if (!opts.restored) { assets.clear(); if (!isSample) { store('assets', {}); forget(); } } else { await loadAssets(); await loadExtras(id, opts.doc); }
+  still0.width = 1; proj = { items: [], sel: -1, media: [first], clips: wholeVideo(), over: [], order: [], names: {}, sounds: [], turn: { q: 0, flip: false }, view: wholeView() }; if (!opts.restored) { assets.clear(); if (!isSample) { store('assets', {}); forget(); } } else { await loadAssets(); await loadExtras(id, opts.doc); }
   if (id !== loadId) return;
   if (opts.doc) restore(typeof opts.doc === 'string' ? opts.doc : JSON.stringify(opts.doc)); else pick(-1);
   for (const d of proj.items) if (d.to < 1e8) { d.to = Math.min(d.to, hi(d.from)); d.from = Math.min(d.from, d.to - 0.1); } else if (d.kind !== 'captions') d.to = hi(d.from);
@@ -2459,7 +2657,7 @@ async function makeVideo(me) {
   await loadFonts();
   const v0 = baseView(0), cropped = framed() || !!proj.view.on || proj.items.some(d => d.kind === 'zoom'), top = Math.max(1920, W, H), K = Math.min(1, top / Math.max(w * v0.w, h * v0.h)), ow = even(w * v0.w * K), oh = even(h * v0.h * K);
   const page = (pw, ph) => { const c = document.createElement('canvas'); c.width = pw; c.height = ph; return c; }, canvas = page(w, h), g = canvas.getContext('2d', { alpha: false }), shot = cropped ? page(ow, oh) : canvas, sg = cropped ? shot.getContext('2d', { alpha: false }) : g;
-  const audio = await input.getPrimaryAudioTrack(), aopt = {}, C = proj.clips[0], one = proj.clips.length === 1 && !proj.sounds.length && !C.split && homeOf(C.a) === main(), cutEnds = C.a > 0.02 || C.b < main().len - 0.02, shift = one && cutEnds ? C.a : 0; // frame times count from the trimmed start
+  const audio = await input.getPrimaryAudioTrack(), aopt = {}, C = proj.clips[0], one = proj.clips.length === 1 && !proj.over.length && !proj.sounds.length && !C.split && homeOf(C.a) === main(), cutEnds = C.a > 0.02 || C.b < main().len - 0.02, shift = one && cutEnds ? C.a : 0; // frame times count from the trimmed start
   const mix = (a, n, r, at) => { // set the volume of interleaved sound. at(i) = the moment of the video that sample i belongs to
     let q = null, v = 1; for (let i = 0, k = a.length / n; i < k; i++) { if (i % 48 === 0) { const t = at(i); q = hushed(t); v = levelAt(t); } const b = q?.how === 'bleep' ? Math.sin(at(i) * 2000 * Math.PI) * 0.18 : 0; for (let c = 0; c < n; c++) a[i * n + c] = q ? b : clamp(a[i * n + c] * v, -1, 1); }
   }, tuned = !flat() || proj.items.some(d => d.kind === 'sound');
@@ -2487,8 +2685,8 @@ async function makeVideo(me) {
     await output.start();
     const pictures = async () => {
       let u0 = 0, prev = -1; const step = 1 / (main().fps || 30);
-      for (const c of proj.clips) {
-        const m = homeOf(c.a);
+      for (const c of plan()) {
+        const m = homeOf(c.a); u0 = c.u;
         if (m.kind === 'image') { for (let t = c.a; t < c.b - 1e-3; t += step) { if (stop) return; const u = u0 + t - c.a; paintSource(g, files.get(m.id).pic, w, h, t); paint(t); prev = u; await pic.add(u, Math.min(step, c.b - t)); bar(u / end); } u0 += c.b - c.a; continue; }
         const r = await reader(m); if (!(await r.track.canDecode())) throw new Error(`This browser can’t read the frames of ${m.name}. Converting it to MP4 (H.264) first will fix that.`); let any = false;
         for await (const s of new MB.VideoSampleSink(r.track).samples(c.a - m.off, c.b - m.off)) {
