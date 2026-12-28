@@ -4,6 +4,7 @@ const $ = id => document.getElementById(id);
 const LIB = ['./lib/mediabunny.min.mjs'];
 const SPEECH = 'speech/worker.js';
 const video = $('video'), over = $('over'), live = $('live'), octx = over.getContext('2d');
+const newId = () => Math.random().toString(36).slice(2, 9);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const clock = t => { t = Math.max(0, t); const s = Math.floor(t * 10 + 1e-6) / 10; return Math.floor(s / 60) + ':' + (s % 60).toFixed(1).padStart(4, '0'); };
 
@@ -28,31 +29,41 @@ const NAMES = { text: 'Text', image: 'Picture', pixelate: 'Pixelate', blur: 'Blu
 const label = d => d.kind === 'text' || d.kind === 'image'; // things you add, as opposed to covers that hide
 const fresh = (kind, to) => ({ kind, text: 'Your text', pic: '', face: false, ...PLAIN, font: 0, size: kind === 'image' ? 0.26 : 0.09, color: '#ffffff', behind: 'box', back: '#10142b', level: 7, shape: 'oval', fill: '#000000',
   x: 0.5, y: kind === 'text' ? 0.3 : 0.5, from: 0, to, mode: 'follow', pts: [], dense: true, seen: [], box: { x: 0.5, y: kind === 'text' ? 0.55 : 0.5, w: 0.16, h: 0.16 },
-  id: Math.random().toString(36).slice(2, 9), invert: false, gaps: [], refind: true, enter: 'none', leave: 'none', power: 2, how: 'mute', lines: [], spot: 'bottom', grow: kind !== 'text', aim: !label({ kind }), lost: null, halt: false, still: false, rot: 0, smooth: 0.25, speed: 0.5 });
+  id: newId(), invert: false, gaps: [], refind: true, enter: 'none', leave: 'none', power: 2, how: 'mute', lines: [], spot: 'bottom', grow: kind !== 'text', aim: !label({ kind }), still: false, rot: 0, smooth: 0.25, speed: 0.5 });
 let proj = { items: [], sel: -1, cut: { a: 0, b: 1 }, shape: { r: 0, x: 0.5, y: 0.5, on: '' } }, doc = fresh('none', 1), past = [], future = [], lastKey = '', lastAt = 0;
 const cover = (d = doc) => d.kind === 'pixelate' || d.kind === 'blur' || d.kind === 'block'; // hides something
 const boxy = (d = doc) => cover(d) || d.kind === 'zoom'; // sits exactly on what it tracks
 const placeless = (d = doc) => d.kind === 'sound' || d.kind === 'captions'; // has times but nothing to drag on the video
+/* Every object has its own colour, on its bar and on the video. Objects that share a row on the timeline share a colour. */
+const HUES = ['#2fe3cc', '#8ea2ff', '#ff7ac4', '#8be05a', '#c3a6ff', '#ffd54a', '#ff8a7d', '#66d2ff']; // the bright versions for drawing on the video; index.html has the ones for bars
+const bright = d => (d.kind === 'none' || placeless(d) ? '#ff7d1f' : HUES[d.hue || 0]);
+function newHue(d) { // the one used least so far
+  const used = new Map(); for (const o of proj.items) if (o !== d && o.hue !== undefined && !placeless(o)) used.set(o.row, o.hue);
+  const n = HUES.map((_, i) => [...used.values()].filter(h => h === i).length); return n.indexOf(Math.min(...n));
+}
+function ownRow(d) { d.row = newId(); d.hue = newHue(d); }
+const frameKey = d => [d.box.x, d.box.y, d.box.w, d.box.h].map(v => v.toFixed(4)).join(); let frameKeys = new WeakMap(); // to notice when a frame has been moved
 let picking = false, where = 'on', waiting = null; // picking = something in the video is framed and nothing is on it yet
 let sizing = false, writing = null, lineSel = -1, hasSound = false;
-function pick(i) { picking = false; mend = null; if (i >= 0) sizing = false; lineSel = -1; tool = pen = null; proj.sel = clamp(i, -1, proj.items.length - 1); doc = proj.items[proj.sel] || fresh('none', dur); fixing = false; if (phase === 'armed') phase = 'idle'; learn(); }
+function pick(i) { frameKeys = new WeakMap(); picking = false; mend = null; if (i >= 0) sizing = false; lineSel = -1; tool = pen = null; proj.sel = clamp(i, -1, proj.items.length - 1); doc = proj.items[proj.sel] || fresh('none', dur); frameKeys.set(doc, frameKey(doc)); if (phase === 'armed') phase = 'idle'; learn(); }
 function restore(json) {
   const p = JSON.parse(json);
   proj = p.items ? p : { items: [{ ...fresh('text', dur), aim: true, ...p }], sel: 0 }; // projects from before there were several objects
-  proj.items.forEach((d, i) => { d.aim ??= true; d.n ??= i + 1; d.rot ??= 0; const base = fresh(d.kind, dur); for (const k of ['id', 'invert', 'gaps', 'refind', 'enter', 'leave', 'power', 'how', 'lines', 'spot']) if (d[k] === undefined) d[k] = base[k]; for (const k in PLAIN) if (d[k] === undefined) d[k] = PLAIN[k]; });
+  proj.items.forEach((d, i) => { d.aim ??= true; d.n ??= i + 1; d.rot ??= 0; const base = fresh(d.kind, dur); for (const k of ['id', 'invert', 'gaps', 'refind', 'enter', 'leave', 'power', 'how', 'lines', 'spot']) if (d[k] === undefined) d[k] = base[k]; for (const k in PLAIN) if (d[k] === undefined) d[k] = PLAIN[k];
+    if (d.lost != null) d.gaps.push([d.lost, 1e9, 0, d.halt ? { stop: 1 } : {}]); delete d.lost; delete d.halt; d.row ??= d.id; d.hue ??= newHue(d); });
   proj.cut ??= { a: 0, b: dur }; proj.cut.b = Math.min(proj.cut.b, dur); if (!(proj.cut.a < proj.cut.b)) proj.cut = { a: 0, b: dur };
   proj.shape ??= { r: 0, x: 0.5, y: 0.5, on: '' };
   pick(proj.sel);
 }
 const title = d => (d.kind === 'text' ? d.text.trim().replace(/\s+/g, ' ') || 'Text' : d.kind === 'captions' ? 'Captions' : `${d.face ? 'Face' : d.invert ? 'Focus' : d.kind === 'sound' ? (d.how === 'mute' ? 'Mute' : 'Bleep') : NAMES[d.kind]} ${d.n}`);
-const status = d => (d.kind === 'sound' ? clock(d.to - d.from) : d.kind === 'captions' ? (d.lines.length ? d.lines.length + (d.lines.length === 1 ? ' line' : ' lines') : 'Empty') : d.lost != null ? (d.halt ? 'Stopped at ' : 'Lost at ') + clock(d.lost) : d.seen.length ? 'Tracked' + (n => (n ? `, ${n} gap${n > 1 ? 's' : ''}` : ''))(offGaps(d).length) : d.pts.length > 1 ? (d.dense ? 'Moved by hand' : d.pts.length + ' points') : d.mode === 'follow' && (boxy(d) || d.aim) ? 'Not tracked yet' : 'Stays still');
+const status = d => (d.kind === 'sound' ? clock(d.to - d.from) : d.kind === 'captions' ? (d.lines.length ? d.lines.length + (d.lines.length === 1 ? ' line' : ' lines') : 'Empty') : d.seen.length ? (l => (l.length ? (l.length === 1 && l[0].g[3]?.stop ? `Stopped at ${clock(l[0].a)}` : `Tracked, ${l.length} gap${l.length > 1 ? 's' : ''}`) : 'Tracked'))(holesOf(d)) : d.pts.length > 1 ? (d.dense ? 'Moved by hand' : d.pts.length + ' points') : untracked(d) ? 'Not tracked yet' : 'Stays still');
 
 let fileName = '';
 let W = 16, H = 9, dur = 1, fps = 30, T = 0;      // T = time of the frame on screen
 let file = null, isSample = false, media = null;  // media = {MB, input, track} once the file is opened for frame reading
 let phase = 'idle';                               // idle | armed | recording | following
 let tool = null, pen = null; // tool = the kind being placed; pen = the click or box being drawn on the video
-let fixing = false, job = null, progress = 0, ready = false, loadId = 0;
+let job = null, progress = 0, ready = false, loadId = 0;
 
 const snap = () => JSON.stringify(proj);
 function commit(key = '') { // call before a change; quick repeats of the same change count as one
@@ -124,17 +135,18 @@ function dropPart(i) {
   learn(); touched(); ui();
 }
 // Give one part its own bar. What came before and after stays as it was.
-function ownTrack(i) {
+function ownTrack(i, into) { // into = a row to put it on
   if (!doc.parts || busyNow()) return;
   commit(); video.pause(); stow(doc);
   const a = Math.max(doc.from, partStart(doc, i)), b = Math.min(doc.to, partEnd(doc, i)), base = JSON.stringify(doc), add = [];
-  const make = (from, to, j) => { const d = JSON.parse(base); d.id = Math.random().toString(36).slice(2, 9); d.from = from; d.to = to; if (d.lost != null && d.lost >= to) d.lost = null; if (j !== undefined) { wear(d, d.parts[j].v); delete d.parts; delete d.part; } return d; };
+  const make = (from, to, j) => { const d = JSON.parse(base); d.id = newId(); d.from = from; d.to = to; if (j !== undefined) { wear(d, d.parts[j].v); delete d.parts; delete d.part; } return d; };
   const mid = make(a, b, i), after = b < doc.to - 0.05 ? make(b, doc.to) : null;
-  if (a > doc.from + 0.05) { doc.to = a; if (doc.lost != null && doc.lost >= a) doc.lost = null; add.push(mid); } else { proj.items.splice(proj.sel, 1, mid); }
+  if (a > doc.from + 0.05) { doc.to = a; add.push(mid); } else { proj.items.splice(proj.sel, 1, mid); }
   if (after) add.push(after);
   for (const d of add) { d.n = nextNo(d); proj.items.splice(proj.sel + 1 + add.indexOf(d), 0, d); }
   for (const d of proj.items) tidy(d);
-  pick(proj.items.indexOf(mid)); touched(); seek(Math.max(a + 0.5 / fps, Math.min(T, b - 0.5 / fps))); ui(); toast('That part has its own bar now.', true);
+  if (into) joinRow(mid, into); else if (mates(mid).length) ownRow(mid);
+  pick(proj.items.indexOf(mid)); touched(); seek(Math.max(a + 0.5 / fps, Math.min(T, b - 0.5 / fps))); ui(); toast(into ? 'That part moved to the other row.' : 'That part has its own bar now.', true);
 }
 function tidy(d) { // forget parts that fall outside the bar
   if (!d.parts) return; stow(d);
@@ -145,7 +157,7 @@ function tidy(d) { // forget parts that fall outside the bar
 
 /* ---------- Where is an object at time t? ---------- */
 let smoothed = new WeakMap();
-function touched() { sortParts(); smoothed.delete(doc); camPaths.delete(doc); saveSoon(); }
+function touched() { const k = frameKey(doc), was = frameKeys.get(doc); if (was !== undefined && was !== k && untracked(doc)) doc.at = T; frameKeys.set(doc, k); sortParts(); smoothed.delete(doc); camPaths.delete(doc); saveSoon(); }
 function smoothPath(d = doc) {
   const kept = smoothed.get(d); if (kept) return kept;
   const done = v => { smoothed.set(d, v); return v; };
@@ -186,14 +198,19 @@ const gapAt = (t, d = doc) => d.gaps?.find(g => t > g[0] + 1e-3 && t < g[1] - 1e
 const shown = (t, d = doc) => { const g = lit(t, d) && gapAt(t, d); return lit(t, d) && !(g && !g[2]); };
 // Stopped inside a gap: the tracking frame waits there, ready to be put back on the thing.
 let mend = null;
+const frameNow = g => { // the tracking frame as it stands at this moment
+  const q = boxy() || !doc.seen.length ? textAt(T) : between(doc.seen, T), z = doc.grow || !boxy() ? q.s : 1;
+  return { g, id: doc.id, t: T, x: q.x, y: q.y, w: doc.box.w * z, h: doc.box.h * z, rot: boxy() ? 0 : doc.box.rot || 0 };
+};
 function syncMend() {
   if (hold && mend) return;
-  const g = video.paused && phase === 'idle' && !tool && !picking && !fixing && doc.kind !== 'none' && doc.mode === 'follow' && doc.pts.length && lit(T, doc) ? gapAt(T) : null;
-  if (!g) { mend = null; return; }
-  if (mend && mend.g[0] === g[0] && mend.g[1] === g[1] && mend.id === doc.id && (mend.moved || mend.t === T)) { mend.g = g; return; }
-  const q = boxy() || !doc.seen.length ? textAt(T) : between(doc.seen, T), z = doc.grow || !boxy() ? q.s : 1;
-  mend = { g, id: doc.id, t: T, x: q.x, y: q.y, w: doc.box.w * z, h: doc.box.h * z, rot: boxy() ? 0 : doc.box.rot || 0 };
+  if (!video.paused || phase !== 'idle' || tool || picking || doc.kind === 'none' || doc.mode !== 'follow' || !doc.pts.length || !lit(T, doc)) return void (mend = null);
+  if (mend?.fix) { if (mend.id === doc.id && Math.abs(T - mend.t) < 1.6 / fps) return; mend = null; } // it belongs to this one moment
+  const g = gapAt(T); if (!g || covering(T)) return void (mend = null);
+  if (mend && mend.g[0] === g[0] && mend.g[1] === g[1] && mend.id === doc.id && (mend.moved || Math.abs(mend.t - T) < 1e-3)) { mend.g = g; return; }
+  mend = frameNow(g); const m = g[3]; if (m?.x !== undefined && Math.abs(m.t - T) < 2.5 / fps) Object.assign(mend, { x: m.x, y: m.y, w: doc.box.w * m.s, h: doc.box.h * m.s, maybe: true });
 }
+const covering = (t, d = doc) => proj.items.find(o => o !== d && o.row === d.row && shown(t, o)); // the object on the same row that takes over here
 const near = () => doc.pts.findIndex(p => Math.abs(p.t - T) < 0.6 / fps);
 
 function densify() { // turn set points into one point per frame, keeping the movement
@@ -220,7 +237,7 @@ function simplify() { // keep only the points that shape the path
 /* ---------- Drawing (the preview and the saved video share drawAll) ---------- */
 // Covers go under text. src is the plain frame that covers are made from. Returns each object's outline.
 function drawAll(g, w, h, t, src, sw, sh, place) {
-  const out = new Map(), holes = proj.items.filter(d => cover(d) && d.invert && shown(t, d) && !(d.lost != null && t > d.lost + 0.5 / fps)).map(d0 => { const d = lookAt(t, d0), p = place?.(d0) || textAt(t, d0), s = d.grow ? p.s : 1; return { x: p.x * w, y: p.y * h, w: d.box.w * w * s, h: d.box.h * h * s, rot: d.rot, shape: d.shape }; }); // what every Focus leaves clear
+  tNow = t; const out = new Map(), holes = proj.items.filter(d => cover(d) && d.invert && shown(t, d)).map(d0 => { const d = lookAt(t, d0), p = place?.(d0) || textAt(t, d0), s = d.grow ? p.s : 1; return { x: p.x * w, y: p.y * h, w: d.box.w * w * s, h: d.box.h * h * s, rot: d.rot, shape: d.shape }; }); // what every Focus leaves clear
   for (const text of [false, true]) for (const d of text ? proj.items : [...proj.items].sort((a, b) => b.invert - a.invert)) {
     if (placeless(d) || label(d) !== text) continue;
     if (!shown(t, d)) { if (cover(d) && d.invert && lit(t, d)) drawCover(g, w, h, textAt(t, d), lookAt(t, d), src, sw, sh, holes); continue; } // Focus with nothing in sight hides it all
@@ -317,6 +334,7 @@ function wrap(g, text, max) {
   }
   return out;
 }
+let tNow = 0; // the moment being drawn
 function drawText(g, w, h, p, d, preview) {
   const blank = !d.text.trim();
   if (blank && !preview) return null;
@@ -327,7 +345,9 @@ function drawText(g, w, h, p, d, preview) {
   const say = blank ? 'Type your text' : d.caps ? d.text.toUpperCase() : d.text;
   const lines = wrap(g, say, w * 0.9 * (d.grow ? Math.max(p.s, 0.05) : 1) - px * 0.75), wide = lines.map(l => Math.max(0, g.measureText(l).width - ('letterSpacing' in g && l ? d.track * px : 0)));
   const m = g.measureText('Hx'), up = m.actualBoundingBoxAscent || px * 0.72, tw = Math.max(...wide), pad = d.behind === 'box' ? px * d.pad : px * 0.08;
-  const bw = tw + pad * 2.2, bh = up + lh * (lines.length - 1) + pad * 2 + px * 0.06, x = p.x * w, y = p.y * h, top = y - bh / 2;
+  const bw = tw + pad * 2.2, bh = up + lh * (lines.length - 1) + pad * 2 + px * 0.06; let x = p.x * w, y = p.y * h;
+  if (d.seen?.length && d.inside !== false) { const v = baseView(tNow), a = rad(d.rot), c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a)), ex = (bw * c + bh * s) / 2 + w * 0.012, ey = (bw * s + bh * c) / 2 + w * 0.012, fit = (q, mid, half, e) => (e > half ? mid : clamp(q, mid - half + e, mid + half - e)); x = fit(x, v.cx * w, v.w * w / 2, ex); y = fit(y, v.cy * h, v.h * h / 2, ey); } // text that follows something stays readable at the edges
+  const top = y - bh / 2;
   turn(g, x, y, d.rot);
   // Canvas shadows ignore scaling, so measure in the real pixels of whatever is being drawn on.
   const mt = g.getTransform(), real = Math.hypot(mt.a, mt.b);
@@ -416,7 +436,7 @@ function landing(id) { // 0 when just picked, 1 when settled
   return 1 - (1 - u) ** 3;
 }
 let box = null, outlines = new Map(); // where things are on screen, for grabbing them
-const armedBox = () => !!mend || (picking && doc.kind === 'none' && phase === 'idle' && !tool) || doc.kind !== 'none' && !placeless() && doc.mode === 'follow' && phase === 'idle' && !tool && (boxy() || doc.aim) && (!doc.seen.length || fixing || doc.lost != null);
+const armedBox = () => !!mend || (picking && doc.kind === 'none' && phase === 'idle' && !tool) || (phase === 'idle' && !tool && untracked(doc)); // once there's a path, the frame only comes loose to fix something
 // With nothing selected, clicking the video picks what's there.
 const open4pick = () => ready && doc.kind === 'none' && !tool && phase === 'idle' && !sizing && !finding && !writing && !picking;
 // A new text first needs to be shown what to track.
@@ -459,8 +479,10 @@ function draw() {
   if (box && still && !tool && (phase === 'idle' || phase === 'armed') && doc.kind !== 'zoom') spinner(box, w, h);
   let b = null;
   if (armed) b = frameBox();
-  else if (doc.mode === 'follow' && doc.seen.length && (phase === 'following' || (still && !boxy())) && T <= doc.seen[doc.seen.length - 1].t + 0.05) { const s = between(doc.seen, T); b = { x: s.x, y: s.y, w: doc.box.w * s.s, h: doc.box.h * s.s }; }
-  if (b && (shown(T) || mend)) target(b, w, h, armed, armed ? k : 1);
+  else if (doc.mode === 'follow' && doc.seen.length && still && !boxy() && T <= doc.seen[doc.seen.length - 1].t + 0.05) { const s = between(doc.seen, T); b = { x: s.x, y: s.y, w: doc.box.w * s.s, h: doc.box.h * s.s }; }
+  if (phase === 'following' && job?.legs) { for (const l of job.legs) if (l.now) target(l.now, w, h, false, 1, l.j.d); }
+  else if (b && (shown(T) || mend)) target(b, w, h, armed, armed ? k : 1);
+  if (still && !tool && !finding && phase === 'idle') for (const d of proj.items) if (d !== doc && untracked(d) && shown(T, d)) target({ ...d.box }, w, h, false, 1, d); // the others that are waiting to be tracked
   if (hovered && hovered !== doc && outlines.get(hovered) && !tool && !hold && still) { const o = outlines.get(hovered); octx.save(); octx.setLineDash([5, 4]); outline(o); octx.restore(); }
   if (finding) for (const q of finding.boxes) target(q, w, h, false);
   if (pen && (tool || aiming() || open4pick())) ghost(w, h);
@@ -568,33 +590,33 @@ function spinSpot(o, w, h) {
 function spinner(o, w, h, orange) {
   const q = orange ? frameSpin(w, h) : spinSpot(o, w, h), me = hold?.what === (orange ? 'boxturn' : 'turn'), a = into(o, q.x, q.y), k = Math.min(1, (Math.abs(a.x) > Math.abs(a.y) ? o.w : o.h) / 2 / (Math.hypot(a.x, a.y) || 1)), e = from(o, a.x * k, a.y * k);
   octx.save();
-  octx.beginPath(); octx.moveTo(e.x, e.y); octx.lineTo(q.x, q.y); octx.lineWidth = 1.5; octx.strokeStyle = orange ? '#ff7d1f' : '#fff'; octx.stroke();
-  octx.beginPath(); octx.arc(q.x, q.y, 12, 0, 7); octx.fillStyle = me || orange ? '#ff7d1f' : '#fff'; octx.fill(); octx.lineWidth = 2; octx.strokeStyle = '#10142b'; octx.stroke();
+  octx.beginPath(); octx.moveTo(e.x, e.y); octx.lineTo(q.x, q.y); octx.lineWidth = 1.5; octx.strokeStyle = orange ? bright(doc) : '#fff'; octx.stroke();
+  octx.beginPath(); octx.arc(q.x, q.y, 12, 0, 7); octx.fillStyle = me || orange ? bright(doc) : '#fff'; octx.fill(); octx.lineWidth = 2; octx.strokeStyle = '#10142b'; octx.stroke();
   octx.beginPath(); octx.arc(q.x, q.y, 5.5, -2.4, 2.2); octx.lineWidth = 1.8; octx.lineCap = 'round'; octx.stroke();
   octx.beginPath(); octx.moveTo(q.x - 7.6, q.y - 5.6); octx.lineTo(q.x - 3.4, q.y - 6.6); octx.lineTo(q.x - 3.6, q.y - 1.6); octx.closePath(); octx.fillStyle = '#10142b'; octx.fill();
   if (me) { octx.font = '600 14px Onest, system-ui, sans-serif'; octx.textAlign = 'center'; const t = Math.round(orange ? doc.box.rot || 0 : doc.rot) + '°', ty = q.y > 48 ? q.y - 24 : q.y + 32, tx = clamp(q.x, 30, w - 30); octx.fillStyle = '#17191ee6'; octx.beginPath(); octx.roundRect(tx - 26, ty - 15, 52, 22, 11); octx.fill(); octx.fillStyle = '#fff'; octx.fillText(t, tx, ty + 1); }
   octx.restore();
 }
 function knob(x, y, c) { octx.beginPath(); octx.arc(x, y, 7, 0, 7); octx.fillStyle = c; octx.fill(); octx.lineWidth = 2; octx.strokeStyle = '#10142b'; octx.stroke(); }
-function target(b, w, h, active, land = 1) {
-  octx.save(); if (!tool && !finding && !b.new) turn(octx, b.x * w, b.y * h, frameRot());
+function target(b, w, h, active, land = 1, d = doc) {
+  octx.save(); if (!tool && !finding && !b.new) turn(octx, b.x * w, b.y * h, d === doc ? frameRot() : boxy(d) ? d.rot : d.box.rot || 0);
   const far = (1 - land) * 22, bw = b.w * w + far * 2, bh = b.h * h + far * 2, x = b.x * w - bw / 2, y = b.y * h - bh / 2, k = Math.min(bw, bh) * 0.28; octx.globalAlpha *= land;
   const path = () => { octx.beginPath(); for (const [cx, cy, sx, sy] of [[x, y, 1, 1], [x + bw, y, -1, 1], [x, y + bh, 1, -1], [x + bw, y + bh, -1, -1]]) { octx.moveTo(cx + sx * k, cy); octx.lineTo(cx, cy); octx.lineTo(cx, cy + sy * k); } };
-  if (active && !boxy()) { octx.fillStyle = '#ff7d1f2e'; octx.fillRect(x, y, bw, bh); }
+  const ink = finding || tool ? '#ff7d1f' : bright(d); if (active && !boxy()) { octx.fillStyle = ink + '2e'; octx.fillRect(x, y, bw, bh); }
   octx.lineCap = 'square';
   path(); octx.lineWidth = 5; octx.strokeStyle = '#17191e80'; octx.stroke();
-  path(); octx.lineWidth = 3; octx.strokeStyle = '#ff7d1f'; octx.stroke();
+  path(); octx.lineWidth = 3; octx.strokeStyle = ink; octx.stroke();
   octx.restore();
-  if (active) { if (frameTurnable()) spinner({ x: b.x * w, y: b.y * h, w: bw, h: bh, rot: frameRot() }, w, h, true); const c = frameSpot(w, h); knob(c.x, c.y, '#ff7d1f'); }
+  if (active) { if (frameTurnable()) spinner({ x: b.x * w, y: b.y * h, w: bw, h: bh, rot: frameRot() }, w, h, true); const c = frameSpot(w, h); knob(c.x, c.y, ink); }
 }
 
 function trail(w, h) {
   if (tool) return;
-  const p = smoothPath(), step = 1 / Math.min(fps, 30), a = p[0].t, b = p[p.length - 1].t, n = Math.min(900, Math.ceil((b - a) / step));
+  const p = smoothPath(), step = 1 / Math.min(fps, 30), a = p[0].t, b = p[p.length - 1].t, n = Math.min(900, Math.ceil((b - a) / step)); let last = null;
   octx.beginPath();
-  for (let i = 0; i <= n; i++) { const q = between(p, a + ((b - a) * i) / n, !doc.dense); octx.lineTo(q.x * w, q.y * h); }
+  for (let i = 0; i <= n; i++) { const t = a + ((b - a) * i) / n, q = between(p, t, !doc.dense), g = gapAt(t); if (g && !g[2]) { last = null; continue; } if (last && Math.hypot(q.x - last.x, q.y - last.y) < 0.1) octx.lineTo(q.x * w, q.y * h); else octx.moveTo(q.x * w, q.y * h); last = q; } // no line across a gap or a jump
   octx.lineJoin = 'round'; octx.setLineDash([]); octx.lineWidth = 4; octx.strokeStyle = '#10142b88'; octx.stroke();
-  octx.lineWidth = 2; octx.strokeStyle = '#ff7d1f'; octx.stroke();
+  octx.lineWidth = 2; octx.strokeStyle = bright(doc); octx.stroke();
   if (!doc.dense) for (const q of p) { octx.save(); octx.translate(q.x * w, q.y * h); octx.rotate(Math.PI / 4); octx.fillStyle = '#fff'; octx.fillRect(-5, -5, 10, 10); octx.lineWidth = 2; octx.strokeStyle = '#10142b'; octx.strokeRect(-5, -5, 10, 10); octx.restore(); }
 }
 
@@ -658,11 +680,13 @@ function hit(p) {
   const f = { x: b.x * w, y: b.y * h, w: b.w * w, h: b.h * h, rot: frameRot() };
   if (armed && near(frameSpot(w, h))) return 'boxsize';
   if ((shown(T) || mend) && frameTurnable() && near(frameSpin(w, h), 17)) return 'boxturn';
+  if (mend && inside(f)) return 'box';
   if (box && !(armed && boxy())) {
     if (calm && near(cornerSpot(box, w, h))) return 'size';
     if (inside(box)) return 'item';
   }
   if (armed && inside(f)) return 'box';
+  if (!mend && label(doc) && doc.mode === 'follow' && doc.seen.length && phase === 'idle' && video.paused && shown(T) && lit(T, doc)) { const q = between(doc.seen, T); if (inside({ x: q.x * w, y: q.y * h, w: doc.box.w * q.s * w, h: doc.box.h * q.s * h, rot: frameRot() })) return 'loose'; } // the frame of something tracked: grab it to put it right
   if (mend) { for (const [d, o] of [...outlines].reverse()) if (d !== doc && inside(o)) return d; return 'boxto'; } // click where it is
   if (aiming()) return 'pen';
   if (picking) return null; // clicking anywhere else lets go of it
@@ -699,7 +723,9 @@ over.addEventListener('pointerdown', e => {
   if (what === 'pan') { video.pause(); const b = baseView(T); hold = { what, id: e.pointerId, moved: false, x: p.px, y: p.py, dx: b.cx - p.x, dy: b.cy - p.y }; return draw(); }
   const cur = textAt(T);
   hold = { what, id: e.pointerId, dx: cur.x - p.x, dy: cur.y - p.y, moved: false, x: p.px, y: p.py };
-  if (what === 'boxto') { mend.x = clamp(p.x, 0, 1); mend.y = clamp(p.y, 0, 1); mend.moved = true; hold.what = what = 'box'; }
+  if (what === 'loose') { startFix(); hold.what = what = 'box'; }
+  if (what === 'item' && boxy() && doc.mode === 'follow' && doc.seen.length && phase === 'idle' && !mend) hold.loose = true; // a tracked cover that's dragged is being put right
+  if (what === 'boxto') { hold.tap = mend; mend.x = clamp(p.x, 0, 1); mend.y = clamp(p.y, 0, 1); mend.moved = true; hold.what = what = 'box'; }
   const fb = mend || doc.box;
   if (what === 'box') { hold.dx = fb.x - p.x; hold.dy = fb.y - p.y; }
   if (what === 'boxturn') { const w = over.clientWidth, h = over.clientHeight; hold.rot = fb.rot || 0; hold.a = Math.atan2(p.py - fb.y * h, p.px - fb.x * w); }
@@ -721,7 +747,7 @@ over.addEventListener('pointermove', e => {
   }
   if (phase === 'recording') { finger = { x: p.x + hold.dx, y: p.y + hold.dy }; return; }
   if (phase === 'armed' && hold.what === 'item') return;
-  if (!hold.moved) { if (Math.hypot(p.px - hold.x, p.py - hold.y) < 3) return; hold.moved = true; if (mend && /^box/.test(hold.what)) mend.moved = true; else { lastKey = ''; commit(); } }
+  if (!hold.moved) { if (Math.hypot(p.px - hold.x, p.py - hold.y) < 3) return; hold.moved = true; if (hold.loose) { startFix(); hold.what = 'box'; } if (mend && /^box/.test(hold.what)) mend.moved = true; else { lastKey = ''; commit(); } }
   const b = mend && /^box/.test(hold.what) ? mend : doc.box, w = over.clientWidth, h = over.clientHeight;
   if (hold.what === 'pan') { proj.shape.x = clamp(p.x + hold.dx, 0, 1); proj.shape.y = clamp(p.y + hold.dy, 0, 1); }
   if (hold.what === 'item') moveText(p.x + hold.dx, p.y + hold.dy);
@@ -742,12 +768,23 @@ function letGo(e) {
   if (hold.what === 'pen') {
     hold = null; if (!pen || e?.type === 'pointercancel') { pen = null; return draw(); }
     const b = penBox();
-    if (tool) return place(tool, b);
-    if (open4pick()) { pen = null; picking = true; Object.assign(doc.box, b, { rot: 0 }); return ui(); }
-    commit(); pen = null; Object.assign(doc.box, b, { rot: 0 }); doc.aim = true; touched(); return ui();
+    const quick = !pen.down || Math.hypot((pen.x1 - pen.x0) * over.clientWidth, (pen.y1 - pen.y0) * over.clientHeight) < 14;
+    if (tool) { const k = tool; place(k, b); if (quick && k !== 'text' && k !== 'image') snugFace(doc.box); return; }
+    if (open4pick()) { const tap = Math.abs(pen.x1 - pen.x0) * over.clientWidth < 14; pen = null; picking = true; Object.assign(doc.box, b, { rot: 0 }); ui(); return tap && snugFace(doc.box); }
+    commit(); pen = null; Object.assign(doc.box, b, { rot: 0 }); doc.aim = true; touched(); ui(); return quick && snugFace(doc.box);
   }
-  const put = mend?.g[2] && mend.moved && /^box/.test(hold.what);
-  hold = null; if (put) putHere(); if (phase === 'recording') stopRecording(); ui(); }
+  const put = mend?.g?.[2] && mend.moved && /^box/.test(hold.what), tap = !hold.moved && !put && hold.tap;
+  hold = null; if (put) putHere(); else if (tap && tap === mend) snugFace(mend); if (phase === 'recording') stopRecording(); ui(); }
+// Clicked on a face: the frame closes in on it by itself.
+async function snugFace(b) {
+  const x = b.x, y = b.y, id = loadId, d = doc, src = plainFrame(); if (!src) return;
+  const k = Math.min(1, 640 / Math.max(W, H)), c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k); const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, c.width, c.height);
+  let got; try { got = await detect(g.getImageData(0, 0, c.width, c.height)); } catch { return; }
+  if (id !== loadId || hold || b.x !== x || b.y !== y || (b !== mend && !(d === doc && picking) && !(proj.items.includes(d) && b === d.box && untracked(d)))) return; // it's been moved since
+  const f = got.map(d => ({ x: d.x / c.width, y: d.y / c.height, w: d.w * 1.35 / c.width, h: d.h * 1.45 / c.height, q: d.q })).filter(d => Math.abs(d.x - x) < d.w * 0.55 && Math.abs(d.y - y) < d.h * 0.55).sort((p, q) => Math.hypot(p.x - x, p.y - y) - Math.hypot(q.x - x, q.y - y))[0];
+  if (!f || (b === mend && Math.abs(Math.log(Math.sqrt(f.w * f.h / (b.w * b.h)))) > 0.9)) return; // it was following something much bigger or smaller than a face
+  const z = b === mend ? Math.sqrt(f.w * f.h / (doc.box.w * doc.box.h)) : 0; Object.assign(b, { x: f.x, y: f.y - f.h * 0.04, w: z ? doc.box.w * z : f.w, h: z ? doc.box.h * z : f.h }); if (b === mend) mend.moved = true; else if (d.kind !== 'none') { if (boxy(d)) { d.x = b.x; d.y = b.y; } frameKeys.set(d, frameKey(d)); saveSoon(); } land.id = ''; draw(); placeWhat(over.clientWidth, over.clientHeight);
+}
 over.addEventListener('pointerup', letGo); over.addEventListener('pointercancel', letGo);
 
 /* ---------- Drag it myself ---------- */
@@ -756,7 +793,7 @@ function startRecording() {
   if (T >= doc.to - 1.5 / fps) return;
   phase = 'recording'; record.from = T;
   if (!doc.pts.length) { doc.pts = [{ t: T, x: finger.x, y: finger.y, s: 1 }]; doc.dense = true; }
-  doc.seen = [];
+  doc.seen = []; doc.gaps = [];
   video.playbackRate = doc.speed; video.muted = true; video.play().catch(() => {}); ui();
 }
 function record() {
@@ -783,163 +820,237 @@ async function openMedia() {
   return (media = { MB, input, track });
 }
 // Frames in order from a to b. Falls back to stepping the player if the file can't be read directly.
-async function* frames(a, b, k, canvas) {
-  const w = Math.round(W * k), h = Math.round(H * k), g = canvas.getContext('2d', { willReadFrequently: true });
-  canvas.width = w; canvas.height = h;
+async function* frames(a, b, k, canvas, more = []) { // more = other sizes wanted of the same pictures
+  const all = [{ k, c: canvas }, ...more].map(o => { const g = o.c.getContext('2d', { willReadFrequently: true }), w = Math.round(W * o.k), h = Math.round(H * o.k); o.c.width = w; o.c.height = h; return { g, w, h }; });
+  const read = (t, paint) => { const l = all.map(o => { paint(o.g, o.w, o.h); return o.g.getImageData(0, 0, o.w, o.h); }); return { t, img: l[0], all: l }; };
   let m = null;
   try { m = await openMedia(); if (!(await m.track.canDecode())) m = null; } catch { m = null; }
   if (m) {
     const it = new m.MB.VideoSampleSink(m.track).samples(a, b);
-    try { for await (const s of it) { const t = s.timestamp; s.draw(g, 0, 0, w, h); s.close(); yield { t, img: g.getImageData(0, 0, w, h) }; } }
+    try { for await (const s of it) { const f = read(s.timestamp, (g, w, h) => s.draw(g, 0, 0, w, h)); s.close(); yield f; } }
     finally { await it.return?.(); }
   } else {
     for (let t = a; t < b; t += 1 / fps) {
       await new Promise(r => { video.addEventListener('seeked', r, { once: true }); video.currentTime = t + 0.001; setTimeout(r, 2500); });
-      g.drawImage(video, 0, 0, w, h); yield { t, img: g.getImageData(0, 0, w, h) };
+      yield read(t, (g, w, h) => g.drawImage(video, 0, 0, w, h));
     }
   }
 }
-async function* backwards(a, b, k, canvas) { // newest first, a second or so at a time to spare memory
+async function* backwards(a, b, k, canvas, more = []) { // newest first, a second or so at a time to spare memory
   for (let end = b; end > a + 1e-3;) {
-    const start = Math.max(a, end - 1.2), part = [];
-    for await (const f of frames(start, end, k, canvas)) if (f.t < end - 1e-4) part.push(f);
+    const start = Math.max(a, end - (more.length ? 0.7 : 1.2)), part = [];
+    for await (const f of frames(start, end, k, canvas, more)) if (f.t < end - 1e-4) part.push(f);
     for (const f of part.reverse()) yield f;
     end = start;
   }
 }
 // Let the screen update. Timers crawl in a hidden tab, so there a message is used instead.
 const breathe = () => new Promise(r => { if (!document.hidden) return setTimeout(r); const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
-async function follow(more) { // more = 'fwd' or 'back' when a bar was stretched past what's tracked
-  if (phase !== 'idle') return;
-  more = typeof more === 'string' ? more : '';
-  if (more) { const s = doc.seen[more === 'back' ? 0 : doc.seen.length - 1], p = textAt(s.t); doc.box.x = boxy() ? p.x : s.x; doc.box.y = boxy() ? p.y : s.y; T = s.t; }
-  video.pause(); syncPart(); if (!lit(T, doc)) seek(doc.from);
-  const onward = !!more || fixing || doc.lost != null, before = snap(), start = T, me = (job = { stop: false }), id = loadId;
-  const text = textAt(start), b = frameBox(), dx = text.x - b.x, dy = text.y - b.y;
-  if (onward && doc.seen.length) { // when picking it up again, keep the text sitting where it sat before
-    const s = between(doc.seen, start); me.dx = text.x - s.x; me.dy = text.y - s.y;
-  }
-  const ox = boxy() ? 0 : me.dx ?? dx, oy = boxy() ? 0 : me.dy ?? dy; // a cover sits exactly on what it follows
-  const back = more === 'back' || (!onward && start > doc.from + 1.5 / fps), fwd = more !== 'back', total = (fwd ? doc.to - start : 0) + (back ? start - doc.from : 0) || 0.1;
-  const k = Math.min(1, Tracker.SIZE / Math.max(b.w * W, b.h * H), 960 / Math.max(W, H));
-  const canvas = document.createElement('canvas'), show = live.getContext('2d');
-  phase = 'following'; progress = 0; doc.lost = null; doc.halt = false; ui();
-  densify();
-  const s0 = onward && doc.seen.length ? between(doc.seen, start).s : 1; // size compared with the first time
-  const kept = more === 'back' ? p => p.t > start + 1e-4 : p => p.t < start - 1e-4, keepP = onward ? doc.pts.filter(kept) : [], keepS = onward ? doc.seen.filter(kept) : [];
-  doc.gaps = onward ? doc.gaps.filter(g => (more === 'back' ? g[0] >= start : g[1] <= start)) : [];
-  let seen = [], gone = null, found = 0, plain = false, fail = null, lastPaint = 0;
-  const publish = () => {
-    const add = seen.map(p => ({ ...p, x: p.x + ox, y: p.y + oy }));
-    if (more === 'back') { doc.seen = [...seen, ...keepS]; doc.pts = [...add, ...keepP]; } else { doc.seen = [...keepS, ...seen]; doc.pts = [...keepP, ...add]; } doc.dense = true; smoothed.delete(doc);
-  };
-  const run = async (source, done, add) => {
-    let eye = null, missT = null, last = start, gone = null, hop = false; // gone = when it went out of sight
-    for await (const f of source) {
-      if (me.stop) return null;
-      let r = null;
-      if (!eye) {
-        eye = new Finder(detect);
-        if (!(await eye.start(f.img, { x: b.x * W * k, y: b.y * H * k, w: b.w * W * k, h: b.h * H * k, a: rad(frameRot()) }, f.t))) { plain = true; return null; }
-        r = { x: eye.tr.x, y: eye.tr.y, s: 1, ok: true };
-        if (seen.length) { last = f.t; continue; }
-      } else if (gone !== null) { // out of sight: look for it all over the picture a few times a second
-        r = await eye.seek(f.img, f.t); hop ||= eye.jump;
-        if (r.ok) { // back again. A cover stays on through a short absence, as long as the video didn't cut away
-          doc.gaps.pop(); const g = [gone + 0.4 / fps, f.t - 0.4 / fps]; if (cover() && !hop && !r.jump && f.t - gone < People.HOLD) g.push(1); else r.jump = true;
-          doc.gaps.push(g); gone = missT = null; found++; hop = false;
-        }
-      } else r = await eye.next(f.img, f.t);
-      if (r.ok && r.since !== undefined) { const [lo, hi] = source.back ? [f.t, r.since] : [r.since, f.t]; seen = seen.filter(p => p.t <= lo + 1e-4 || p.t >= hi - 1e-4); if (cover() && hi - lo > 0.6) doc.gaps.push([lo, hi, 1]); }
-      if (r.ok) { if (r.jump && source.back && seen.length) seen[0].j = 1; add({ t: f.t, x: r.x / k / W, y: r.y / k / H, s: r.s * s0, ...(r.jump && !source.back ? { j: 1 } : {}) }); last = f.t; missT = null; }
-      else if (gone === null && Math.abs(f.t - (missT ??= last)) > (eye.jump ? 0.2 : 0.5)) { if (source.back || !doc.refind) return last; gone = last; hop = eye.jump; doc.gaps.push([gone + 0.4 / fps, 1e9]); }
-      if (performance.now() - lastPaint > 30) { // let the person watch it work
-        lastPaint = performance.now(); T = f.t; progress = clamp((done + Math.abs(f.t - start)) / total, 0, 1);
-        live.width = canvas.width; live.height = canvas.height; show.drawImage(canvas, 0, 0); live.hidden = false;
-        publish(); coachBar(); showTime(); draw(); await breathe();
-      }
+
+/* Any number of objects are tracked in one go. A job is one object to track: its frame, the moment that frame was placed,
+   and how far to go. It gets one leg forwards and one back, and all legs share the same pictures, so several cost little more than one.
+   kind: new = first time, fix = put right from this moment, fill = just one gap, more = its bar was stretched. */
+const untracked = d => !placeless(d) && d.kind !== 'none' && d.mode === 'follow' && !d.still && !d.seen.length && d.pts.length < 2 && (boxy(d) || d.aim);
+const queue = () => proj.items.filter(untracked);
+function newJob(d) {
+  const at = clamp(d.at ?? (lit(T, d) ? T : d.from), 0, Math.max(0, dur - 0.5 / fps)), b = d.box; // from the moment the frame was put there, wherever the playhead is now
+  return { kind: 'new', d, at, lo: Math.min(d.from, at), hi: Math.max(d.to, at), z: 1, box: { x: b.x, y: b.y, w: b.w, h: b.h, rot: boxy(d) ? d.rot : b.rot || 0 }, ox: boxy(d) ? 0 : d.x - b.x, oy: boxy(d) ? 0 : d.y - b.y };
+}
+function moreJob(d, back, early = 0) { // early = start a little before the end, in case it stopped at a bad moment
+  const end = d.seen[back ? 0 : d.seen.length - 1], s = (early && d.seen.findLast(p => p.t <= end.t - early && !gapAt(p.t, d))) || end, p = textAt(s.t, d), L = lookAt(s.t, d);
+  return { kind: 'more', d, at: s.t, lo: back ? d.from : s.t, hi: back ? s.t : d.to, z: s.s, box: { x: s.x, y: s.y, w: L.box.w * s.s, h: L.box.h * s.s, rot: boxy(d) ? L.rot : d.box.rot || 0 }, ox: boxy(d) ? 0 : p.x - s.x, oy: boxy(d) ? 0 : p.y - s.y };
+}
+function mendJob() { // from the frame that's on screen now
+  const d = doc, m = mend, g = m.g, q = between(d.pts, g ? g[0] : T), s = d.seen.length ? between(d.seen, g ? g[0] : T) : q;
+  return { kind: g ? 'fill' : 'fix', d, at: T, lo: g ? Math.max(g[0], d.from) : Math.max(d.from, T - 6), hi: g ? Math.min(g[1], d.to) : d.to, z: m.w / d.box.w, box: { x: m.x, y: m.y, w: m.w, h: m.h, rot: boxy(d) ? d.rot : m.rot }, ox: boxy(d) ? 0 : q.x - s.x, oy: boxy(d) ? 0 : q.y - s.y };
+}
+const overlap = (a, b) => { const x = Math.min(a.x + a.w / 2, b.x + b.w / 2) - Math.max(a.x - a.w / 2, b.x - b.w / 2), y = Math.min(a.y + a.h / 2, b.y + b.h / 2) - Math.max(a.y - a.h / 2, b.y - b.h / 2); return x > 0 && y > 0 ? x * y / (a.w * a.h + b.w * b.h - x * y) : 0; }; // 1 = the same box
+const pairKey = (a, b) => (a < b ? a + '|' + b : b + '|' + a);
+
+// One frame of one leg.
+async function step(l, t, img, k, me) {
+  const j = l.j, d = j.d, b = j.box, was = l.now; let r = null; l.now = null; l.begun = true;
+  if (!l.eye) {
+    const eye = (l.eye = new Finder(me.look));
+    eye.veto = q => me.on.some(o => o.d !== d && me.pairs.get(pairKey(o.d.id, d.id))?.apart && overlap({ x: q.x / k / W, y: q.y / k / H, w: q.w / k / W, h: q.h / k / H }, o) > 0.35); // never pick up what another object is already on
+    if (!(await eye.start(img, { x: b.x * W * k, y: b.y * H * k, w: b.w * W * k, h: b.h * H * k, a: rad(b.rot) }, t))) { j.plain = l.done = true; return; }
+    r = { x: eye.tr.x, y: eye.tr.y, s: 1, ok: true };
+  } else if (l.gone !== null) { // out of sight: look for it all over the picture a few times a second
+    r = await l.eye.seek(img, t); l.hop ||= l.eye.jump;
+    if (r.maybe && (!l.hint || r.maybe.q > l.hint.q)) l.hint = { t, q: r.maybe.q, x: r.maybe.x / k / W, y: r.maybe.y / k / H, s: r.maybe.s * j.z };
+    if (r.ok) { // back again. It stays on through a short absence, unless the video cut away or it had walked out of the picture
+      const g = l.back ? [t + 0.4 / fps, l.gone - 0.4 / fps] : [l.gone + 0.4 / fps, t - 0.4 / fps], path = l.out.slice(-12).map(p => ({ ...p, t: Math.abs(p.t - j.at) })), z = path.length ? path[path.length - 1].s : 1, keep = !l.hop && !r.jump && Math.abs(t - l.gone) < (cover(d) ? People.HOLD : 1.5) && !(path.length > 1 && People.leaving(path, 1, 1, d.box.w * z, d.box.h * z, Math.abs(t - l.gone))); if (!keep) r.jump = true;
+      g.push(keep ? 1 : 0, { ...(l.hit ? { hit: l.hit } : {}), ...(l.hint ? { t: l.hint.t, x: l.hint.x, y: l.hint.y, s: l.hint.s } : {}) }); l.gaps.push(g); l.gone = l.miss = l.hint = l.hit = null; l.hop = false;
     }
-    if (gone !== null) { doc.gaps.pop(); return gone; }
-    return missT !== null && Math.abs(missT - doc.to) > 0.3 && Math.abs(missT - doc.from) > 0.3 ? missT : null;
+  } else r = await l.eye.next(img, t);
+  if (r.drop !== undefined) { l.out = l.out.filter(p => (l.back ? p.t >= r.drop - 1e-4 : p.t <= r.drop + 1e-4)); l.last = l.out.length ? l.out[l.out.length - 1].t : j.at; l.miss = null; } // it wasn't sure since then
+  if (r.ok && r.since !== undefined) { const [lo, hi] = l.back ? [t, r.since] : [r.since, t]; l.out = l.out.filter(p => p.t <= lo + 1e-4 || p.t >= hi - 1e-4); if (cover(d) && hi - lo > 0.6) l.gaps.push([lo, hi, 1]); } // it had slid off for a while
+  if (r.ok) {
+    const p = { t, x: r.x / k / W, y: r.y / k / H, s: r.s * j.z }; if (r.jump && !l.back) p.j = 1; if (r.jump && l.back && l.out.length) l.out[l.back ? l.out.length - 1 : 0].j = 1;
+    l.out.push(p); l.last = t; l.miss = null; l.now = { x: p.x, y: p.y, w: d.box.w * p.s, h: d.box.h * p.s, s: p.s };
+    if (j.kind === 'fix') rejoin(l, p);
+  } else if (l.gone === null && Math.abs(t - (l.miss ??= l.last)) > (l.eye.jump ? 0.2 : 0.5)) { l.gone = l.last; l.hop = l.eye.jump; l.cut = l.eye.jump && l.eye.how === 'away' ? l.eye.cutAt : null; if (!d.refind) l.done = true; }
+}
+// Putting tracking right stops as soon as it's back on the old path, so later work isn't thrown away.
+function rejoin(l, p) {
+  const j = l.j, B = j.base; if (!B.seen.length || p.t < B.seen[0].t || p.t > B.seen[B.seen.length - 1].t || B.gaps.some(g => !g[2] && p.t > g[0] && p.t < g[1])) { l.same = null; return; }
+  const o = between(B.seen, p.t), w = j.d.box.w, h = j.d.box.h, v = overlap({ x: p.x, y: p.y, w: w * p.s, h: h * p.s }, { x: o.x, y: o.y, w: w * o.s, h: h * o.s });
+  if (v < 0.45) l.apart = true;
+  if (v < 0.72) l.same = null; else l.same ??= p.t;
+  if (l.same !== null && (l.apart || l.back) && Math.abs(p.t - l.same) > 0.4) { l.joined = l.same; l.done = true; l.now = null; }
+}
+// Two objects that started apart and now sit on the same spot: one of them has jumped to the wrong thing.
+function bump(legs, t, me) {
+  const on = legs.filter(l => l.now).map(l => ({ d: l.j.d, l, ...l.now }));
+  for (const o of proj.items) if (o.mode === 'follow' && o.seen.length > 1 && !me.jobs.some(j => j.d === o) && shown(t, o) && t >= o.seen[0].t && t <= o.seen[o.seen.length - 1].t) { const s = between(o.seen, t); on.push({ d: o, x: s.x, y: s.y, w: o.box.w * s.s, h: o.box.h * s.s }); }
+  for (let i = 0; i < on.length; i++) for (let n = i + 1; n < on.length; n++) {
+    const a = on[i], b = on[n]; if (!a.l && !b.l) continue;
+    const key = pairKey(a.d.id, b.d.id); if (!me.pairs.has(key)) me.pairs.set(key, { apart: false, n: 0, since: null }); const m = me.pairs.get(key), v = overlap(a, b);
+    if (v < 0.12) { m.apart = true; m.since = null; m.n = 0; continue; }
+    m.since ??= t; m.n = v > 0.5 ? m.n + 1 : 0; if (!m.apart || m.n < 3) continue;
+    const fit = q => (q.l ? q.l.eye.tr.like(me.pics[q.l.j.pic]) : 0.8), fa = fit(a), fb = fit(b); if (Math.min(fa, fb) > 0.8 && v < 0.75) continue; // both still look right: they're just close
+    const lose = !b.l || (a.l && fa <= fb) ? a : b, other = lose === a ? b : a, l = lose.l; if (!l) continue;
+    l.out = l.out.filter(p => (l.back ? p.t > m.since : p.t < m.since)); l.last = l.gone = l.out.length ? l.out[l.out.length - 1].t : l.j.at; l.hit = other.d.id; l.hop = false; l.now = null; l.miss = null; l.cut = null; m.n = 0;
+    lose.x = -9; me.crossed.push({ d: lose.d, o: other.d, t: m.since });
+  }
+  me.on = on.filter(o => o.x > -5);
+  for (const l of legs) if (l.gone !== null && !l.hit && !l.done && l.out.length) { const p = l.out[l.out.length - 1], b = { x: p.x, y: p.y, w: l.j.d.box.w * p.s, h: l.j.d.box.h * p.s }, o = me.on.find(o => o.d !== l.j.d && me.pairs.get(pairKey(o.d.id, l.j.d.id))?.apart && overlap(o, b) > 0.25); if (o) { l.hit = o.d.id; if (!me.crossed.some(c => c.d === l.j.d && c.o === o.d)) me.crossed.push({ d: l.j.d, o: o.d, t: l.gone }); } } // out of sight because the other one is in front
+}
+// What an object's path looks like with the new stretch woven in. Safe to call at any point, as it always starts from how things were.
+function weave(j, stopped = false, end = false) {
+  const d = j.d, B = j.base, F = j.fwd, R = j.rev && (j.kind !== 'fix' || j.rev.joined !== undefined) ? j.rev : null, e = 0.3 / fps;
+  let r0 = -1e9, r1 = 1e9;
+  if (j.kind === 'fix') { r0 = R ? R.joined + 1e-5 : j.at - e; if (F?.joined !== undefined) r1 = F.joined - 1e-5; }
+  if (j.kind === 'fill') { r0 = j.lo; r1 = j.hi >= d.to - 1e-3 && !B.seen.some(p => p.t > j.hi) ? 1e9 : j.hi; if (j.lo <= d.from + 1e-3 && !B.seen.some(p => p.t < j.lo)) r0 = -1e9; }
+  if (j.kind === 'more') { if (j.fwd) r0 = j.at + e; else r1 = j.at - e; }
+  const add = [...(R ? R.out.slice().reverse() : []), ...(F ? F.out : [])].filter((p, i, a) => p.t > r0 && p.t < r1 && !(i && p.t - a[i - 1].t < 1e-4)), gaps = [];
+  for (const g of B.gaps) { if (g[1] <= r0 + 1e-3 || g[0] >= r1 - 1e-3) gaps.push(g); else { if (r0 - g[0] > 0.02) gaps.push([g[0], r0, ...g.slice(2)]); if (g[1] - r1 > 0.02) gaps.push([r1, g[1], ...g.slice(2)]); } }
+  for (const l of [R, F]) {
+    if (!l) continue; gaps.push(...l.gaps); if (l.joined !== undefined) continue;
+    const from = l.gone ?? (!l.begun || stopped || (l.miss !== null && end) ? l.last : null); if (from === null || Math.abs(l.end - from) < (end ? 0.3 : 0.02) || (!end && !l.begun)) continue;
+    if (end && j.kind === 'new' && !l.back && l.gone !== null && l.cut != null && !l.hit && Math.abs(l.cut - l.gone) < 0.4 && !d.invert) { j.endAt = l.cut; continue; } // the video cut to something else and it never came back: its bar just ends there
+    const extra = { ...(l.gone === null && stopped ? { stop: 1 } : {}), ...(l.hit ? { hit: l.hit } : {}), ...(l.hint ? { t: l.hint.t, x: l.hint.x, y: l.hint.y, s: l.hint.s } : {}) };
+    gaps.push(l.back ? [r0 === -1e9 && l.end <= d.from + 1e-3 ? -1 : l.end, from - 0.4 / fps, 0, extra] : [from + 0.4 / fps, r1 === 1e9 && l.end >= d.to - 1e-3 ? 1e9 : l.end, 0, extra]);
+  }
+  const join = (old, now) => {
+    const all = [...old.filter(p => p.t <= r0), ...now.map(p => ({ ...p })), ...old.filter(p => p.t >= r1).map(p => ({ ...p }))];
+    for (const i of [old.filter(p => p.t <= r0).length, old.filter(p => p.t <= r0).length + now.length]) { const a = all[i - 1], b = all[i]; if (a && b && (Math.hypot((a.x - b.x) / d.box.w, (a.y - b.y) / d.box.h) > 0.35 * b.s && b.t - a.t < 3 / fps || gaps.some(g => !g[2] && g[0] >= a.t - 1e-3 && g[1] <= b.t + 1e-3))) b.j = 1; }
+    return all;
   };
+  d.gaps = gaps.sort((a, b) => a[0] - b[0]); d.seen = join(B.seen, add); d.pts = join(B.pts, add.map(p => ({ ...p, x: p.x + j.ox, y: p.y + j.oy }))); d.dense = true; smoothed.delete(d); camPaths.delete(d);
+}
+async function track(jobs) {
+  if (phase !== 'idle' || !jobs.length || !ready) return;
+  const before = snap(), home = T, id = loadId, kind = jobs[0].kind, me = (job = { stop: false, jobs, legs: [], on: [], pairs: new Map(), crossed: [], pics: [] }), seen = new WeakMap(); let fail = null, paint = 0, done = 0;
+  me.look = img => { let p = seen.get(img); if (!p) seen.set(img, (p = detect(img))); return p; }; // objects that share a picture share the search for faces
+  video.pause(); mend = null;
+  // Each object is tracked in a picture shrunk to suit its size. Similar sizes share one.
+  const ideal = j => Math.min(1, Tracker.SIZE / Math.max(j.box.w * W, j.box.h * H), 960 / Math.max(W, H)), pics = [];
+  for (const j of [...jobs].sort((a, b) => ideal(b) - ideal(a))) { const k = ideal(j), p = pics.find(p => p.k / k < 1.5); if (p) p.k = Math.min(p.k, k); else pics.push({ k, c: document.createElement('canvas') }); j.pic = -1; j.k = k; }
+  for (const j of jobs) j.pic = pics.reduce((a, p, i) => (Math.abs(Math.log(p.k / j.k)) < Math.abs(Math.log(pics[a].k / j.k)) ? i : a), 0);
+  const leg = (j, back) => ({ j, back, end: back ? j.lo : j.hi, eye: null, out: [], gaps: [], gone: null, miss: null, last: j.at, hop: false, hint: null, hit: null, cut: null, same: null, apart: false, now: null, done: false, begun: false });
+  for (const j of jobs) { j.base = { pts: j.d.pts, seen: j.d.seen, gaps: j.d.gaps }; if (j.hi - j.at > 0.3 / fps || j.at - j.lo <= 1.2 / fps) j.fwd = leg(j, false); if (j.at - j.lo > 1.2 / fps) j.rev = leg(j, true); if (!lit(T, j.d)) me.away = true; }
+  const windows = back => { const l = jobs.map(j => (back ? j.rev : j.fwd)).filter(Boolean).map(l => (back ? [l.end, l.j.at] : [l.j.at, l.end])).sort((a, b) => a[0] - b[0]), w = []; for (const [a, b] of l) { const p = w[w.length - 1]; if (p && a < p[1] + 1) p[1] = Math.max(p[1], b); else w.push([a, b]); } return back ? w.reverse() : w; };
+  const plan = [false, true].flatMap(back => windows(back).map(w => ({ back, a: w[0], b: w[1] }))), total = plan.reduce((v, w) => v + w.b - w.a, 0) || 0.1, show = live.getContext('2d');
+  phase = 'following'; progress = 0; ui();
   try {
-    if (fwd) gone = await run(frames(start, doc.to + 0.5 / fps, k, canvas), 0, p => seen.push(p));
-    if (fwd && me.stop && seen.length && seen[seen.length - 1].t < doc.to - 0.3) { gone = seen[seen.length - 1].t; doc.halt = true; }
-    if (back && !me.stop && !plain) {
-      const early = [];
-      const src = (async function* () { yield* first(); yield* backwards(doc.from, start, k, canvas); })(); src.back = true;
-      if (more) seen = [];
-      const g = await run(src, fwd ? doc.to - start : 0, p => { early.push(p); seen.unshift(p); });
-      if (g !== null && early.length) toast(`Before ${clock(g)} the object was out of sight, so the ${noun()} waits there.`);
-      else if (me.stop) toast(`Stopped early. Before ${clock(seen[0].t)} the ${noun()} stays where tracking got to.`);
+    for (const w of plan) {
+      const legs = (me.legs = jobs.map(j => (w.back ? j.rev : j.fwd)).filter(l => l && !l.j.plain && l.j.at >= w.a - 1e-3 && l.j.at <= w.b + 1e-3)); me.on = []; let prev = null;
+      for await (const f of w.back ? backwards(w.a, w.b + 0.6 / fps, pics[0].k, pics[0].c, pics.slice(1)) : frames(w.a, w.b + 0.5 / fps, pics[0].k, pics[0].c, pics.slice(1))) {
+        if (me.stop || id !== loadId) break;
+        if (prev !== null && (w.back ? f.t >= prev - 1e-4 : f.t <= prev + 1e-4)) continue; prev = f.t; me.pics = f.all;
+        for (const l of legs) {
+          if (l.done || (w.back ? f.t > l.j.at + 0.3 / fps : f.t < l.j.at - 0.9 / fps)) continue;
+          if (w.back ? f.t < l.end - 0.5 / fps : f.t > l.end + 0.5 / fps) { l.done = true; l.now = null; continue; }
+          await step(l, f.t, f.all[l.j.pic], pics[l.j.pic].k, me);
+        }
+        bump(legs, f.t, me);
+        if (performance.now() - paint > 30) { // let the person watch it work
+          paint = performance.now(); T = f.t; progress = clamp((done + (w.back ? w.b - f.t : f.t - w.a)) / total, 0, 1);
+          live.width = pics[0].c.width; live.height = pics[0].c.height; show.drawImage(pics[0].c, 0, 0); live.hidden = false;
+          for (const j of jobs) if (!j.plain) weave(j); coachBar(); showTime(); draw(); await breathe();
+        }
+        if (legs.every(l => l.done)) break;
+      }
+      done += w.b - w.a; if (me.stop || id !== loadId) break;
     }
   } catch (e) { fail = e; console.error(e); }
-  async function* first() { for await (const f of frames(start, start + 0.4 / fps, k, canvas)) { yield f; break; } }
-  live.hidden = true;
-  if (id !== loadId) return; // another video was opened meanwhile
-  phase = 'idle'; job = null; fixing = false;
-  if (plain || fail || !seen.length) {
-    restore(before); fixing = onward && doc.lost == null; touched(); seek(start); ui();
-    toast(fail ? 'Tracking stopped: ' + fail.message : 'That spot is too plain to track. Put it around something with edges or detail.');
-    return;
+  live.hidden = true; if (id !== loadId) return; // another video was opened meanwhile
+  phase = 'idle'; job = null;
+  const good = jobs.filter(j => !j.plain && (j.fwd?.out.length || j.rev?.out.length)), bad = jobs.filter(j => !good.includes(j));
+  if (!good.length || fail) {
+    restore(before); touched(); seek(home); ui();
+    return toast(fail ? 'Tracking stopped: ' + fail.message : jobs.length > 1 ? 'Those spots are too plain to track. Put each frame around something with edges or detail.' : 'That spot is too plain to track. Put the frame around something with edges or detail.');
   }
-  publish(); past.push(before); future = []; lastKey = ''; touched();
-  if (gone !== null) { const s = boxy() ? textAt(gone) : between(doc.seen, gone); doc.box.x = s.x; doc.box.y = s.y; doc.lost = gone; seek(gone); }
-  else seek(me.stop ? T : more === 'back' ? doc.from : more ? doc.to : start);
-  const n = offGaps(doc).length; if (gone === null && n) toast(`Tracked, except ${n === 1 ? 'one part' : n + ' parts'} where it was out of sight.`, false, ['Show me', nextGap]);
-  ui();
+  for (const j of good) { weave(j, me.stop, true); if (j.endAt !== undefined) j.d.to = clamp(j.endAt - 0.5 / fps, j.d.from + 0.1, j.d.to); }
+  for (const j of bad) Object.assign(j.d, j.base);
+  past.push(before); future = []; lastKey = ''; touched(); for (const j of good) smoothed.delete(j.d);
+  afterTracking(good, bad, me, home, kind);
 }
+// Then straight to the first thing that needs a look, with the frame waiting there.
+function afterTracking(good, bad, me, home, kind) {
+  const mine = good.map(j => j.d), todo = spots().filter(s => mine.includes(s.d)), rest = kind === 'fill' ? spots() : todo, one = mine.length === 1, say = [];
+  if (!one) say.push(`Tracked ${mine.length} things together.`);
+  if (bad.length) say.push(`${bad.map(j => title(j.d)).join(' and ')} ${bad.length > 1 ? 'are' : 'is'} on a spot too plain to track. Move the frame onto something with detail.`);
+  const met = me.crossed.find(c => mine.includes(c.d)), ends = good.filter(j => j.endAt !== undefined);
+  if (met) say.push(`${title(met.o)} got in front of ${title(met.d)} at ${clock(met.t)}. They were kept apart, but check that moment.`);
+  else if (ends.length && one && !todo.length) say.push(`It ends at ${clock(ends[0].d.to)}, where the video changes to something else.`);
+  if (rest.length) { if (!one || kind === 'fill') say.push(rest.length === 1 ? 'One part needs a look. Here it is.' : `${rest.length} parts need a look. Here’s the first.`); goSpot(rest[0]); }
+  else { if (kind === 'fill') say.push('Fixed. Nothing else was lost.'); if (!one && bad.length) pick(proj.items.indexOf(bad[0].d)); seek(kind === 'more' ? (good[0].fwd ? doc.to : doc.from) : home); ui(); }
+  if (say.length) toast(say.join(' '), false, met ? ['Show me', () => { if (!proj.items.includes(met.d)) return; pick(proj.items.indexOf(met.d)); seek(met.t); ui(); }] : undefined);
+}
+const trackThis = () => track([newJob(doc)]), trackHere = () => mend && track([mendJob()]);
+function resume() { const g = thisGap(); if (!g) return; if (mend.moved || g[1] < doc.to) return trackHere(); track([moreJob(doc, false, 0.7)]); }
+
 /* ---------- Gaps ---------- */
-function nextGap() { // go to the next stretch where it was out of sight, or back round to the first
-  const l = offGaps(doc).sort((a, b) => a[0] - b[0]), g = l.find(g => g[0] > T + 0.01) || l[0]; if (!g || phase !== 'idle') return;
-  video.pause(); fixing = false; seek(Math.min(Math.max(g[0], doc.from) + 1 / fps, (Math.max(g[0], doc.from) + g[1]) / 2)); ui();
+// Stretches where an object is off because it lost what it tracks, leaving out what other objects on its row take care of.
+const mates = d => proj.items.filter(o => o !== d && o.row === d.row);
+const sumOf = l => l.reduce((v, [a, b]) => v + b - a, 0), clash = (d, row) => proj.items.some(o => o !== d && o.row === row && onAt(o).some(([a, b]) => onAt(d).some(([p, q]) => Math.min(b, q) - Math.max(a, p) > 0.05)));
+const mixes = (a, b) => (a.kind === 'sound' ? b.kind === 'sound' : !placeless(a) && !placeless(b)); // which objects can share a row
+// Put d on another object's row, in its colour. Where they'd both be on, the others make room.
+function joinRow(d, row) {
+  const l = proj.items.filter(o => o !== d && o.row === row), mine = onAt(d); if (!l.length || !l.every(o => mixes(o, d))) return false;
+  for (const o of l) { if (sumOf(onAt(o).flatMap(([a, b]) => without(a, b, mine))) < 0.15) return false; if (placeless(o) && mine.some(([p, q]) => p > o.from + 0.02 && q < o.to - 0.02)) return false; }
+  for (const o of l) { for (const [p, q] of mine) { if (q <= o.from + 0.02 || p >= o.to - 0.02) continue; if (p <= o.from + 0.02) o.from = q; else if (q >= o.to - 0.02) o.to = p; else o.gaps.push([p, q, 0, { ok: 1 }]); } o.gaps.sort((a, b) => a[0] - b[0]); tidy(o); }
+  d.row = row; d.hue = l[0].hue; return true;
 }
-const thisGap = () => mend && doc.gaps.find(g => g[0] === mend.g[0] && g[1] === mend.g[1]);
-function keepOn(on) { const g = thisGap(); if (!g) return; commit(); if (on) { g[2] = 1; for (const l of [doc.pts, doc.seen]) { const p = l.find(p => p.t >= g[1] - 0.6 / fps); if (p) delete p.j; } } else g.length = 2; mend = null; touched(); ui(); toast(on ? 'It stays on through this part now. Drag it if it’s not in the right place.' : 'It’s off for this part now.', true); }
+function toRow(row) { // from the timeline or the panel; row = '' for a row of its own
+  if (doc.kind === 'none' || busyNow() || row === doc.row) return; commit(); const o = proj.items.find(p => p.row === row && p !== doc);
+  if (!row) ownRow(doc); else if (!joinRow(doc, row)) { past.pop(); ui(); return toast(mixes(o, doc) ? `${title(o)} is on the whole time this one is, so they can’t share a row. Shorten one of them first.` : 'Those two can’t share a row.'); }
+  touched(); ui(); toast(row ? `Now on the same row as ${title(o)}, in the same colour.` : 'It has its own row and colour now.', true);
+}
+function without(a, b, cuts) { let l = [[a, b]]; for (const [p, q] of cuts) l = l.flatMap(([x, y]) => (q <= x || p >= y ? [[x, y]] : [[x, p], [q, y]].filter(([m, n]) => n - m > 0.02))); return l; }
+const onAt = d => without(d.from, d.to, offGaps(d)); // when it's really showing
+const holesOf = d => { const over = mates(d).flatMap(onAt); return offGaps(d).flatMap(g => without(Math.max(g[0], d.from), Math.min(g[1], d.to), over).map(([a, b]) => ({ d, g, a, b }))).filter(h => h.b - h.a > 0.02); };
+const spots = () => { const l = proj.items.filter(d => !placeless(d) && d.mode === 'follow'), i = Math.max(0, l.indexOf(doc)); return [...l.slice(i), ...l.slice(0, i)].flatMap(d => holesOf(d).filter(h => !h.g[3]?.ok && h.b - h.a > 0.12).sort((a, b) => a.a - b.a)); }; // the selected object's come first
+function goSpot(h) {
+  if (!h || phase !== 'idle') return; video.pause(); if (h.d !== doc) pick(proj.items.indexOf(h.d)); mend = null;
+  const x = h.g[3]?.x !== undefined && h.g[3].t > h.a && h.g[3].t < h.b ? h.g[3].t : null; // it may have spotted it there
+  seek(x ?? Math.min(h.a + 1 / fps, (h.a + h.b) / 2)); ui();
+}
+function nextSpot() { const l = spots(), own = l.filter(h => h.d === doc); goSpot(own.find(h => h.a > T + 0.01) || (own.length && !own.some(h => T >= h.a && T <= h.b) ? own[0] : l.find(h => !(h.d === doc && T >= h.a && T <= h.b)))); }
+const thisGap = () => mend?.g && doc.gaps.find(g => g[0] === mend.g[0] && g[1] === mend.g[1]);
+function keepOn(on) { const g = thisGap(); if (!g) return; commit(); g[2] = on ? 1 : 0; g[3] = { ...g[3], ok: 1 }; if (on) for (const l of [doc.pts, doc.seen]) { const p = l.find(p => p.t >= g[1] - 0.6 / fps); if (p) delete p.j; } mend = null; touched(); ui(); toast(on ? 'It stays on through this part now. Drag it if it’s not in the right place.' : 'It’s off for this part now.', true); }
+function leaveOff() { const g = thisGap(); if (!g) return; commit(); g[3] = { ...g[3], ok: 1 }; mend = null; touched(); const l = spots(); if (l.length) goSpot(l[0]); else { ui(); toast('OK. Nothing else needs a look.', true); } }
+function endHere() { // the bar stops where it was lost, or starts where it was found
+  const g = thisGap(); if (!g) return; commit(); if (g[1] >= doc.to - 1e-3) { doc.to = Math.max(doc.from + 0.1, g[0]); } else doc.from = Math.min(doc.to - 0.1, g[1]); doc.gaps = doc.gaps.filter(o => o !== g); mend = null; tidy(doc); touched(); const l = spots(); if (l.length) goSpot(l[0]); else { seek(clamp(T, doc.from, doc.to - 1 / fps)); ui(); }
+}
 function putHere() { // moved by hand inside a part it was kept on for: it passes through this spot
   const g = thisGap(); if (!g) return; commit();
   const o = boxy() || !doc.seen.length ? { x: 0, y: 0 } : { x: textAt(T).x - between(doc.seen, T).x, y: textAt(T).y - between(doc.seen, T).y }, q = { t: T, x: mend.x, y: mend.y, s: mend.w / doc.box.w };
   const into2 = (l, p) => { const i = l.findIndex(o => o.t > T + 0.3 / fps), keep = l.filter(o => Math.abs(o.t - T) > 0.3 / fps); keep.splice(i < 0 ? keep.length : keep.findIndex(o => o.t > T), 0, p); return keep; };
   doc.pts = into2(doc.pts, { ...q, x: q.x + o.x, y: q.y + o.y }); if (doc.seen.length) doc.seen = into2(doc.seen, q); mend = null; touched();
 }
-// Track just this gap, both ways from here, and join it up with the rest.
-async function fillGap() {
-  const g = thisGap(); if (!g || phase !== 'idle') return;
-  const m = { ...mend }, [a, b] = g, before = snap(), start = T, me = (job = { stop: false }), id = loadId, k = Math.min(1, Tracker.SIZE / Math.max(m.w * W, m.h * H), 960 / Math.max(W, H)), canvas = document.createElement('canvas'), show = live.getContext('2d'), z = m.w / doc.box.w;
-  const near = between(doc.pts, a), s = doc.seen.length ? between(doc.seen, a) : near, ox = boxy() ? 0 : near.x - s.x, oy = boxy() ? 0 : near.y - s.y, got = []; let plain = false, fail = null, paint = 0;
-  const run = async (src, back) => {
-    let eye = null, miss = null;
-    for await (const f of src) {
-      if (me.stop || (back ? f.t < a - 0.3 / fps : f.t > b + 0.3 / fps)) return; let r;
-      if (!eye) { eye = new Finder(detect); if (!(await eye.start(f.img, { x: m.x * W * k, y: m.y * H * k, w: m.w * W * k, h: m.h * H * k, a: rad(boxy() ? doc.rot : m.rot) }, f.t))) { plain = true; return; } r = { x: eye.tr.x, y: eye.tr.y, s: 1, ok: true }; if (back) continue; }
-      else r = await eye.next(f.img, f.t);
-      if (r.ok) { miss = null; const p = { t: f.t, x: r.x / k / W, y: r.y / k / H, s: r.s * z }; if (back) { if (r.jump && got[0]) got[0].j = 1; got.unshift(p); } else { if (r.jump) p.j = 1; got.push(p); } }
-      else if (Math.abs(f.t - (miss ??= f.t)) > 0.5) return;
-      if (performance.now() - paint > 30) { paint = performance.now(); T = f.t; progress = clamp((back ? b - start + start - f.t : f.t - start) / (b - a), 0, 1); live.width = canvas.width; live.height = canvas.height; show.drawImage(canvas, 0, 0); live.hidden = false; coachBar(); showTime(); draw(); await breathe(); }
-    }
-  };
-  phase = 'following'; progress = 0; mend = null; ui();
-  try {
-    await run(frames(start, b + 0.5 / fps, k, canvas), false);
-    if (!me.stop && !plain && start - a > 0.7 / fps) await run((async function* () { for await (const f of frames(start, start + 0.4 / fps, k, canvas)) { yield f; break; } yield* backwards(a, start, k, canvas); })(), true);
-  } catch (e) { fail = e; console.error(e); }
-  live.hidden = true; if (id !== loadId) return; phase = 'idle'; job = null;
-  if (plain || fail || !got.length) { seek(start); ui(); return toast(fail ? 'Tracking stopped: ' + fail.message : 'That spot is too plain to track. Put the frame around something with edges or detail.'); }
-  const t0 = got[0].t, t1 = got[got.length - 1].t, e = 2 / fps, rest = []; got[0].j = 1;
-  if (t0 - a > e) rest.push([a, t0 - 0.4 / fps]); if (b - t1 > e) rest.push([t1 + 0.4 / fps, b]);
-  const join = (l, add) => { const out = [...l.filter(p => p.t < t0 - 0.3 / fps || p.t > t1 + 0.3 / fps), ...add].sort((p, q) => p.t - q.t), n = out.find(p => p.t > t1 + 1e-4); if (n && n.t > b - e) n.j = 1; return out; };
-  past.push(before); future = []; lastKey = '';
-  doc.gaps = [...doc.gaps.filter(o => o !== g), ...rest].sort((p, q) => p[0] - q[0]); doc.pts = join(doc.pts, got.map(p => ({ ...p, x: p.x + ox, y: p.y + oy }))); if (doc.seen.length) doc.seen = join(doc.seen, got);
-  touched(); if (rest.length) { seek(rest[0][0] + 1 / fps); toast('Filled part of it. It was out of sight again here.'); } else { seek(start); toast('That part is filled in.', true); } ui();
-}
+// Off the thing at this moment: the frame comes loose, to be put back and tracked from here.
+function startFix() { video.pause(); mend = frameNow(null); mend.fix = true; }
+function moveAll() { const m = mend; if (!m) return; const p = boxy() || !doc.seen.length ? textAt(T) : between(doc.seen, T), q = textAt(T); mend = null; commit(); moveText(q.x + m.x - p.x, q.y + m.y - p.y); ui(); }
 // Stretching a tracked object's bar tracks the new part by itself.
 async function catchUp() {
-  if (doc.kind === 'none' || doc.mode !== 'follow' || !doc.seen.length || doc.lost != null || phase !== 'idle') return;
-  const e = 2.5 / fps, at = T;
-  if (doc.to > doc.seen[doc.seen.length - 1].t + e) await follow('fwd');
-  if (phase === 'idle' && doc.lost == null && doc.seen.length && doc.from < doc.seen[0].t - e) await follow('back');
+  if (doc.kind === 'none' || doc.mode !== 'follow' || !doc.seen.length || phase !== 'idle') return;
+  const e = 2.5 / fps, d = doc, open = t => gapAt(t, d);
+  if (d.to > d.seen[d.seen.length - 1].t + e && !open(d.to - 1 / fps)) await track([moreJob(d, false)]);
+  if (phase === 'idle' && d === doc && d.from < d.seen[0].t - e && !open(d.from + 1 / fps)) await track([moreJob(d, true)]);
 }
-
 /* ---------- The guide: always says the one next thing to do ---------- */
 const noun = () => (doc.kind === 'zoom' ? 'zoom' : boxy() ? 'cover' : doc.kind === 'image' ? 'picture' : 'text');
 function guide() {
@@ -951,24 +1062,34 @@ function guide() {
   if (doc.kind === 'none' && sizing) return [proj.shape.r ? (proj.shape.on ? 'The frame follows your object. Press play to see it.' : 'Drag the video to choose what stays in the frame.') : 'Pick a shape for the finished video.', [B('Done', () => { sizing = false; ui(); }, 1)]];
   if (writing) return [writing.say, [B('Stop', () => { writing.stop = true; })]];
   if (picking) return ['Fit the frame around it, then choose what goes on it.', [B('Cancel', () => { pick(-1); ui(); })]];
+  const list = queue(), all = (go = 1) => B(list.length > 1 ? `Track all ${list.length}` : 'Track it', () => track(list.map(newJob)), go);
+  if (doc.kind === 'none' && list.length) return [list.length > 1 ? `${list.length} things are placed. Track them together, or click the video to add more.` : `${title(list[0])} is placed. Track it, or click the video to add more.`, [all()]];
+  if (doc.kind === 'none' && spots().length) { const l = spots(); return [`${l.length === 1 ? 'One part needs' : l.length + ' parts need'} a look, where something went out of sight.`, [B('Show me', () => goSpot(l[0]), 1)]]; }
   if (doc.kind === 'none') return [proj.items.length ? 'Click anything in the video to put something on it.' : 'Click anything in the video to hide it, label it or follow it.', proj.items.length ? [] : [B('Hide faces', coverFaces), B('Captions', () => addNow('captions'))]];
-  if (phase === 'following') return ['Tracking it through the video…', [B('Stop', () => { job.stop = true; })]];
+  if (phase === 'following') return [job?.jobs?.length > 1 ? `Tracking ${job.jobs.length} things through the video…` : 'Tracking it through the video…', [B('Stop', () => { job.stop = true; })]];
   if (phase === 'recording') return ['Keep moving. Let go to pause.', []];
   if (phase === 'armed') return [T > doc.from + 0.1 && n > 1 ? `Paused. Turn, resize or restyle the ${noun()} if you like, then hold it to carry on.` : `Press and hold the ${noun()}, then move it. The video plays while you hold.`, [B('Done', () => { phase = 'idle'; ui(); }, 1)]];
   if (doc.kind === 'captions') return [doc.lines.length ? 'Fix any words in the list. Play to check the timing.' : 'Caption the speech, or type your own.', doc.lines.length || !SPEECH ? [B('Add a line here', addLine, !doc.lines.length)] : [B('Write them', writeCaptions, 1), B('Add a line', addLine)]];
   if (doc.kind === 'sound') return [T >= doc.from && T <= doc.to ? `The sound is ${doc.how === 'mute' ? 'off' : 'bleeped'} here. Play to hear it.` : 'Move to a moment, then set where it starts and ends.', [B('Add another', () => addNow('sound'))]];
   if (!lit(T, doc)) return [`It's off here. ${T < doc.from ? 'It starts at ' + clock(doc.from) : 'It ended at ' + clock(doc.to)}.`, [B('Turn on here', () => (T < doc.from ? setStart(T) : setEnd(T >= dur - 2 / fps ? dur : T)), 1)]];
-  if (mend) { const g = mend.g, when = `${clock(g[0])} to ${clock(g[1])}`; return g[2] ? [`Kept on from ${when} without a clear view. Drag it if it’s off.`, [B('Track it here', fillGap, 1), B('Turn it off here', () => keepOn(false))]] : [`Out of sight from ${when}, so ${doc.invert ? 'everything is hidden' : 'it’s off'}. Click where it is, then track it.`, [B('Track it here', fillGap, 1), B(cover() ? 'Keep it on' : 'Keep it showing', () => keepOn(true))]]; }
+  const it = doc.kind === 'zoom' ? 'frame' : boxy() ? 'cover' : 'frame';
+  if (mend?.fix) return [mend.moved ? 'Track it from this moment on?' : `Off target? Click the right spot, or drag the ${it} there.`, [B('Track from here', trackHere, 1), ...(mend.moved ? [B('Move all of it', moveAll)] : []), B('Cancel', () => { mend = null; ui(); })]];
+  if (mend) {
+    const g = mend.g, a = Math.max(g[0], doc.from), b = Math.min(g[1], doc.to), tail = g[1] >= doc.to - 1e-3, lead = g[0] <= doc.from + 1e-3, info = g[3] || {}, met = info.hit && proj.items.find(d => d.id === info.hit), end = tail || lead ? [B(tail ? 'End it here' : 'Start it there', endHere)] : [];
+    if (g[2]) return [`Kept on ${clock(a)} to ${clock(b)} without a clear view. Drag it if it’s off.`, [B('Track it here', trackHere, 1), B('Turn it off here', () => keepOn(false))]];
+    if (info.stop) return [`Stopped at ${clock(a)}. Carry on from there, or end it.`, [B('Keep tracking', resume, 1), ...end]];
+    const why = met ? `It ran into ${title(met)} at ${clock(a)}${tail ? '' : `, until ${clock(b)}`}.` : tail && !lead ? `Lost it at ${clock(a)}.` : `Out of sight ${clock(a)} to ${clock(b)}.`;
+    return [mend.moved ? 'Now track it from there.' : mend.maybe ? `${why} Is this it? Track it, or click the right spot.` : `${why} Click it if you see it.`, [B('Track it here', trackHere, 1), ...(end.length ? end : [B(cover() ? 'Keep it on' : 'Keep it showing', () => keepOn(true))]), ...(info.ok || end.length ? [] : [B('Leave it off', leaveOff)])]];
+  }
+  const m8 = !shown(T) && covering(T); if (m8) return [`${title(m8)} takes over here.`, [B('Go to ' + title(m8), () => { pick(proj.items.indexOf(m8)); ui(); })]];
   if (!shown(T)) return [doc.invert ? 'What it follows is out of sight here, so everything is hidden.' : `It’s off here because what it tracks is out of sight.`, []];
   if (doc.mode === 'follow') {
-    const it = doc.kind === 'zoom' ? 'frame' : boxy() ? 'cover' : 'orange frame', stay = B('Keep it still', () => { commit(); doc.still = true; doc.aim = false; touched(); pick(-1); ui(); });
-    if (doc.still && !doc.seen.length) return [`This ${noun()} stays still. Drag it anywhere.`, [B('Make it track something', () => { commit(); doc.still = false; touched(); ui(); })]];
-    if (doc.lost != null) return [doc.halt ? `Stopped at ${clock(doc.lost)}. Carry on from here, or end it.` : `Lost it at ${clock(doc.lost)}. Move the ${it} back onto it, then keep tracking.`, [B('Keep tracking', follow, 1), B('End it here', () => { commit(); doc.to = Math.max(doc.from + 0.1, doc.lost); doc.lost = null; touched(); ui(); })]];
-    if (fixing) return [`Move the ${it} to the right spot. Tracking restarts from this moment.`, [B('Track from here', follow, 1), B('Cancel', () => { fixing = false; ui(); })]];
+    const stay = B('Keep it still', () => { commit(); doc.still = true; if (label(doc)) doc.aim = false; touched(); pick(-1); ui(); }), again = go => B(boxy() ? 'Track another' : 'Add another', () => choose(doc.invert ? 'focus' : doc.kind), go);
+    if (doc.still && !doc.seen.length) return [`This ${noun()} stays still. Drag it anywhere.`, [B('Make it track something', () => { commit(); doc.still = false; doc.at = T; touched(); ui(); })]];
     if (aiming()) return [`What should the ${noun()} follow? Click it in the video.`, [stay]];
-    if (!doc.seen.length) return [boxy() ? `Drag to adjust it, then track it${doc.to < dur - 0.05 ? ' to ' + clock(doc.to) : ''}.` : `Drag the ${noun()} anywhere around it, fit the orange frame, then track it.`, [B('Track it', follow, 1), ...(doc.kind === 'zoom' ? [B('Keep it still', () => { pick(-1); ui(); })] : boxy() ? [] : [stay])]];
-    const holes = offGaps(doc).length; if (holes) return [`Tracked, except ${holes === 1 ? 'one part' : holes + ' parts'} where it was out of sight.`, [B(holes === 1 ? 'Show me' : 'Next one', nextGap, 1), B(boxy() ? 'Track another' : 'Add another', () => choose(doc.invert ? 'focus' : doc.kind))]];
-    return ['Tracked. To change its look partway, pause there and adjust it.', [B(boxy() ? 'Track another' : 'Add another', () => choose(doc.invert ? 'focus' : doc.kind), 1), B('Fix from here', () => { video.pause(); const s = boxy() ? textAt(T) : between(doc.seen, T); doc.box.x = s.x; doc.box.y = s.y; fixing = true; ui(); })]];
+    if (!doc.seen.length) return [list.length > 1 ? `Track all ${list.length} together, or place more first.` : boxy() ? `Drag to adjust it, then track it${doc.to < dur - 0.05 ? ' to ' + clock(doc.to) : ''}. You can place more first.` : `Fit the frame around what the ${noun()} follows, then track it.`, [all(), list.length > 1 ? B('Just this one', trackThis) : stay]];
+    const holes = holesOf(doc).filter(h => !h.g[3]?.ok).length; if (holes) return [`Tracked, except ${holes === 1 ? 'one part' : holes + ' parts'} where it was out of sight.`, [B(holes === 1 ? 'Show me' : 'Next one', nextSpot, 1), again()]];
+    return [boxy() ? 'Tracked. If it’s ever off, pause there and drag it back.' : 'Tracked. If it’s ever off, pause there and drag its frame back.', [...(list.length ? [all()] : []), again(list.length ? 0 : 1), B('Fix from here', () => { startFix(); ui(); })]];
   }
   if (doc.mode === 'drag') return n > 1
     ? ['Recorded. To change its look partway, pause there and adjust it.', [B('Record from here', arm, 1), B('Add another', () => choose(doc.kind))]]
@@ -982,7 +1103,7 @@ function guide() {
 let lastGuide = '';
 const stir = (el, frames, ms, easing = 'cubic-bezier(.2,.8,.2,1)') => { if (!less.matches) el.animate(frames, { duration: ms, easing }); };
 function coach() {
-  const [say, acts] = guide(), sig = say + acts.map(a => a.t) + (doc.kind === 'none' || tool ? '' : title(doc) + doc.kind);
+  const [say, acts] = guide(), sig = say + acts.map(a => a.t) + (doc.kind === 'none' || tool ? '' : title(doc) + doc.kind + doc.hue);
   coachBar();
   coach.acts = acts; coach.say = say;
   if (sig === lastGuide) return;
@@ -998,7 +1119,7 @@ function toast(msg, undo, act) {
   $('toast').textContent = msg; $('toast').hidden = false;
   if (undo) { const b = document.createElement('button'); b.textContent = 'Undo'; b.onclick = () => { $('toast').hidden = true; travel(past, future); }; $('toast').append(b); }
   if (act) { const b = document.createElement('button'); b.textContent = act[0]; b.onclick = () => { $('toast').hidden = true; act[1](); }; $('toast').append(b); }
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => ($('toast').hidden = true), 6000); }
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => ($('toast').hidden = true), act ? 9000 : 6000); }
 
 /* ---------- Timeline ---------- */
 const ICON = { play: '<svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M5 2.500v15L17.500 10z"/></svg>', pause: '<svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M4 3h4.500v14H4zM11.500 3H16v14h-4.500z"/></svg>' };
@@ -1020,6 +1141,13 @@ function marks() {
 }
 function timeAt(e) { const r = $('strip').getBoundingClientRect(); return clamp((e.clientX - r.left) / r.width, 0, 1) * dur; }
 let scrub = null, grab = 0, moveTo = 0, press = null;
+// Which row a pulled bar would land on.
+function aimRow(y) {
+  const rows = [...$('lanes').querySelectorAll('.track')], own = rows.find(r => r.dataset.row === doc.row), over = rows.find(r => { const b = r.getBoundingClientRect(); return y >= b.top - 2 && y < b.bottom + 2; }), o = over && over !== own && proj.items.find(d => d.row === over.dataset.row), ok = o && mixes(o, doc), part = press.pullPart >= 0;
+  for (const r of rows) r.classList.toggle('into', !!ok && r === over);
+  const drop = ok ? over.dataset.row : part || (over !== own && mates(doc).length) ? '' : null; if (press.drop === drop && press.told) return; press.drop = drop; press.told = true;
+  toast(ok ? `Let go to put ${part ? 'this part' : 'it'} on the same row as ${title(o)}.` : part ? 'Let go to give this part its own bar.' : drop === '' ? 'Let go to give it its own row.' : 'Drop it on another row to join them.');
+}
 const slide = { e: null }, busyNow = () => phase === 'following' || phase === 'recording';
 $('tl').addEventListener('pointerdown', e => {
   if (!ready || e.button || scrub || busyNow() || writing || e.target.closest('.lbin,.here')) return;
@@ -1058,9 +1186,9 @@ function dragTo(e) {
 }
 $('tl').addEventListener('pointermove', e => {
   if (!scrub) return;
-  if (scrub === 'bar' && doc.parts && !press.moved) { // pulling a part up or down takes it off this bar
-    const pull = Math.abs(e.clientY - press.y) > 20; if (pull !== !!press.pull) { press.pull = pull; const i = partAt(timeAt({ clientX: press.x })); press.pullPart = i; $('lanes').querySelector('.on')?.classList.toggle('pulling', pull); if (pull) toast('Let go to give this part its own bar.'); else $('toast').hidden = true; }
-    if (pull) return;
+  if (scrub === 'bar' && !press.moved) { // pulling a bar up or down: on to another row, or a part of it off this one
+    const dy = e.clientY - press.y, lane = $('lanes').querySelector('.on'); if (!press.pull && Math.abs(dy) > 16) { press.pull = true; press.pullPart = doc.parts ? partAt(timeAt({ clientX: press.x })) : -1; lane?.classList.add('pulling'); }
+    if (press.pull) { const L = $('lanes'), r = L.getBoundingClientRect(); if (e.clientY < r.top + 8) L.scrollTop -= 6; else if (e.clientY > r.bottom - 8) L.scrollTop += 6; lane.style.translate = `0 ${dy}px`; aimRow(e.clientY); return; }
   }
   if (!press.moved) { if (Math.abs(e.clientX - press.x) < 4) return; press.moved = true; if (scrub !== 'time' && !(scrub === 'bar' && press.len > dur - 0.05)) { lastKey = ''; commit(); } }
   slide.e = { clientX: e.clientX };
@@ -1069,8 +1197,11 @@ $('tl').addEventListener('pointermove', e => {
 for (const n of ['pointerup', 'pointercancel']) $('tl').addEventListener(n, e => {
   if (!scrub) return;
   if (moveTo) { cancelAnimationFrame(moveTo); moveTo = 0; dragTo(e); }
-  const was = scrub, moved = press.moved, chosen = press.chosen, pull = press.pull && e.type === 'pointerup' ? press.pullPart : -1, part = press.part; scrub = null; $('lanes').querySelector('.pulling')?.classList.remove('pulling');
-  if (pull >= 0) { press = null; ownTrack(pull); return; }
+  const was = scrub, moved = press.moved, chosen = press.chosen, pulled = press.pull, drop = e.type === 'pointerup' ? press.drop : null, pull = press.pullPart, part = press.part; scrub = null;
+  if (pulled) {
+    press = null; $('toast').hidden = true; const l = $('lanes').querySelector('.pulling'), dy = l?.style.translate; for (const r of $('lanes').querySelectorAll('.into')) r.classList.remove('into'); if (l) { l.classList.remove('pulling'); l.style.translate = ''; stir(l, [{ translate: dy }, {}], 300); }
+    if (drop !== null && drop !== undefined) { if (pull >= 0) ownTrack(pull, drop); else toRow(drop); } ui(); return;
+  }
   if (was === 'part' && !moved) seek(doc.parts[part].t);
   if (was === 'bar' && !moved && !chosen) goTo(e); // a plain click on the selected bar goes to that moment
   press = null; document.body.classList.remove('held'); $('tl').classList.remove('snapped'); ui();
@@ -1088,12 +1219,12 @@ function setEnd(t) {
   if (doc.kind === 'none' || busyNow()) return; commit(); video.pause();
   const l = doc.kind === 'captions' && doc.lines[lineSel];
   if (l) { l.b = Math.max(t, 0.1); if (l.a > l.b - 0.1) l.a = Math.max(0, l.b - 1.5); }
-  else { if (t < doc.from + 0.1) doc.from = 0; doc.to = clamp(t, doc.from + 0.1, dur); if (doc.lost != null && doc.to <= doc.lost + 0.05) doc.lost = null; }
+  else { if (t < doc.from + 0.1) doc.from = 0; doc.to = clamp(t, doc.from + 0.1, dur); }
   touched(); ui(); catchUp();
 }
 function split() {
   if (doc.kind === 'none' || doc.kind === 'captions' || busyNow() || T < doc.from + 0.1 || T > doc.to - 0.1) return toast(doc.kind === 'none' ? 'Select an object first, then split it.' : 'Move to a moment inside its bar to split it.');
-  commit(); video.pause(); const d = JSON.parse(JSON.stringify(doc)); d.id = Math.random().toString(36).slice(2, 9); d.n = nextNo(d); d.from = T; doc.to = T; if (doc.lost != null && doc.lost >= T) doc.lost = null; tidy(d); tidy(doc);
+  commit(); video.pause(); const d = JSON.parse(JSON.stringify(doc)); d.id = newId(); d.n = nextNo(d); d.from = T; doc.to = T; tidy(d); tidy(doc);
   proj.items.splice(proj.sel + 1, 0, d); pick(proj.sel + 1); touched(); ui(); toast('Split in two. Each part can be changed or deleted on its own.', true);
 }
 $('hereA').onclick = () => setStart(T); $('hereB').onclick = () => setEnd(T); $('split').onclick = split; $('goTool').onclick = () => (coach.acts.find(a => a.go) || coach.acts[0])?.f();
@@ -1107,7 +1238,6 @@ function flag() { // the time label rides on the playhead, with the two buttons 
 const trimmed = () => proj.cut.a > 0.02 || proj.cut.b < dur - 0.02;
 function trim(id, t) {
   if (id === 'a' || id === 'b') { const c = proj.cut; if (id === 'a') c.a = clamp(t, 0, c.b - 0.2); else c.b = clamp(t, c.a + 0.2, dur); if (c.a < 0) c.a = 0; touched(); seek(c[id]); return cutUi(); }
-  if (id === 'to' && doc.lost != null && t <= doc.lost + 0.05) doc.lost = null;
   if (id === 'from') doc.from = clamp(t, 0, doc.to - 0.1); else doc.to = clamp(t, doc.from + 0.1, dur); touched(); seek(doc[id]); lanes(); marks(); }
 $('lanes').addEventListener('keydown', e => {
   const g = e.target.closest('.grip'), pt = e.target.closest('.on .pt');
@@ -1119,34 +1249,37 @@ $('lanes').addEventListener('click', e => {
   if (e.target.closest('.lbin')) removeAt(i); else if (l && e.target.closest('.nm') && i !== proj.sel && phase === 'idle') { pick(i); ui(); }
 });
 let laneKey = '';
-const tone = d => (label(d) || d.kind === 'captions' ? 'text' : d.kind === 'zoom' ? 'zoom' : d.kind === 'sound' ? 'sound' : '');
+const tone = d => (d.kind === 'captions' ? 'words' : d.kind === 'sound' ? 'sound' : 'c' + (d.hue || 0));
 // Parts show as shaded stretches with a divider between them. The one being edited is outlined.
 function drawCuts(el, d, on) {
   const pc = t => (t / dur) * 100 + '%', parts = (d.parts || []).map((p, i) => ({ i, a: Math.max(d.from, partStart(d, i)), b: Math.min(d.to, partEnd(d, i)) })).filter(p => p.b > p.a + 0.01);
-  const holes = placeless(d) ? [] : d.gaps.map(g => [Math.max(g[0], d.from), Math.min(g[1], d.to), g[2]]).filter(g => g[1] - g[0] > 0.02);
-  const key = parts.length + '|' + on + holes.map(g => (g[2] ? 'k' : 'o')).join(''); if (el.dataset.k !== key) { el.dataset.k = key; el.innerHTML = parts.map(p => `<b></b>`).join('') + parts.slice(1).map(p => `<i class="pt" ${on ? 'role="slider" tabindex="0"' : ''}></i>`).join('') + holes.map(g => `<q class="gap${g[2] ? ' kept' : ''}" title="${g[2] ? 'Kept on here without a clear view. Click to check it.' : 'Out of sight here, so it’s off. Click to fill it in.'}"></q>`).join(''); }
+  const holes = placeless(d) ? [] : [...holesOf(d).map(h => [h.a, h.b, 0, h.g[3]]), ...d.gaps.filter(g => g[2]).map(g => [Math.max(g[0], d.from), Math.min(g[1], d.to), 1]).filter(g => g[1] - g[0] > 0.02)];
+  const key = parts.length + '|' + on + holes.map(g => (g[2] ? 'k' : g[3]?.ok ? 'd' : 'o')).join(''); if (el.dataset.k !== key) { el.dataset.k = key; el.innerHTML = parts.map(p => `<b></b>`).join('') + parts.slice(1).map(p => `<i class="pt" ${on ? 'role="slider" tabindex="0"' : ''}></i>`).join('') + holes.map(g => `<q class="gap${g[2] ? ' kept' : g[3]?.ok ? ' ok' : ''}" title="${g[2] ? 'Kept on here without a clear view. Click to check it.' : 'Out of sight here, so it’s off. Click to fill it in.'}"></q>`).join(''); }
   const qs = el.querySelectorAll('.gap'); holes.forEach((g, i) => { qs[i].style.left = pc(g[0]); qs[i].style.width = `max(8px, ${pc(g[1] - g[0])})`; qs[i].dataset.a = g[0]; qs[i].dataset.b = g[1]; qs[i].classList.toggle('now', on && T >= g[0] && T <= g[1]); });
   if (!parts.length) return;
   const bs = el.querySelectorAll('b'), is = el.querySelectorAll('.pt');
   parts.forEach((p, j) => { bs[j].className = (j % 2 ? 'alt' : '') + (on && p.i === d.part ? ' now' : ''); bs[j].style.left = pc(p.a); bs[j].style.width = pc(p.b - p.a); if (j) { const e = is[j - 1]; e.style.left = pc(p.a); e.dataset.p = p.i; e.setAttribute('aria-label', `Part ${j + 1} starts`); e.setAttribute('aria-valuemin', 0); e.setAttribute('aria-valuemax', dur.toFixed(1)); e.setAttribute('aria-valuenow', p.a.toFixed(1)); e.setAttribute('aria-valuetext', clock(p.a)); } });
 }
 function movePart(i, t) { const lo = Math.max(doc.from, partStart(doc, i - 1)) + 2 / fps, hi = Math.min(doc.to, partEnd(doc, i)) - 2 / fps; doc.parts[i].t = clamp(t, lo, Math.max(lo, hi)); touched(); seek(doc.parts[i].t); lanes(); }
-function lanes() { // one bar per object
-  const key = proj.sel + proj.items.map(d => d.kind + d.invert).join();
+const rowsOf = () => { const m = new Map(); proj.items.forEach((d, i) => { if (!m.has(d.row)) m.set(d.row, []); m.get(d.row).push(i); }); return [...m]; };
+function lanes() { // one bar per object. Objects that share a row lie on top of each other, shortest in front
+  const key = proj.sel + proj.items.map(d => d.kind + d.invert + d.row + d.hue).join();
   if (key !== laneKey) {
-    laneKey = key; const was = new Map([...$('lanes').querySelectorAll('.lane')].map(l => [l.dataset.id, [l.offsetTop, l.classList.contains('on')]]));
+    laneKey = key; const was = new Map([...$('lanes').querySelectorAll('.lane')].map(l => [l.dataset.id, [l.parentElement.offsetTop, l.classList.contains('on')]]));
     const grip = (e, l) => `<div class="grip" data-e="${e}" role="slider" tabindex="0" aria-label="${l}"></div>`;
-    $('lanes').innerHTML = proj.items.map((d, i) => `<div class="lane ${tone(d)} ${d.kind === 'captions' ? 'caps' : ''} ${i === proj.sel ? 'on' : ''}" data-i="${i}" data-id="${d.id}"><div class="span"><button class="nm"><svg class="ic"><use href="#i-${d.invert ? 'focus' : d.kind}"/></svg><span></span><em></em></button><button class="lbin"><svg class="ic"><use href="#i-bin"/></svg></button>${i === proj.sel ? grip('from', 'Appears at') + grip('to', 'Disappears at') : ''}</div><div class="cuts"></div>${i === proj.sel ? '<div class="marks"></div>' : ''}</div>`).join('');
+    const bar = i => { const d = proj.items[i]; return `<div class="lane ${tone(d)} ${d.kind === 'captions' ? 'caps' : ''} ${i === proj.sel ? 'on' : ''}" data-i="${i}" data-id="${d.id}"><div class="span"><button class="nm"><svg class="ic"><use href="#i-${d.invert ? 'focus' : d.kind}"/></svg><span></span><em></em></button><button class="lbin"><svg class="ic"><use href="#i-bin"/></svg></button>${i === proj.sel ? grip('from', 'Appears at') + grip('to', 'Disappears at') : ''}</div><div class="cuts"></div>${i === proj.sel ? '<div class="marks"></div>' : ''}</div>`; };
+    $('lanes').innerHTML = rowsOf().map(([row, l]) => `<div class="track" data-row="${row}">${l.map(bar).join('')}</div>`).join('');
     if (!proj.items.length) $('lanes').innerHTML = '<p>Everything you add gets its own bar here.</p>';
-    for (const l of $('lanes').querySelectorAll('.lane')) { const o = was.get(l.dataset.id); if (!o) { if (was.size || proj.items.length === 1) stir(l, [{ opacity: 0, scale: '.96 .5' }, {}], 340); } else { if (o[0] !== l.offsetTop) stir(l, [{ translate: `0 ${o[0] - l.offsetTop}px` }, {}], 340); if (!o[1] && l.classList.contains('on')) stir(l, [{ filter: 'brightness(1.3)' }, {}], 420); } }
-    const on = $('lanes').querySelector('.on'); if (on) $('lanes').scrollTop = Math.max(0, Math.min(on.offsetTop, Math.max($('lanes').scrollTop, on.offsetTop + on.offsetHeight - $('lanes').clientHeight)));
+    for (const l of $('lanes').querySelectorAll('.lane')) { const o = was.get(l.dataset.id), top = l.parentElement.offsetTop; if (!o) { if (was.size || proj.items.length === 1) stir(l, [{ opacity: 0, scale: '.96 .5' }, {}], 340); } else { if (o[0] !== top) stir(l, [{ translate: `0 ${o[0] - top}px` }, {}], 340); if (!o[1] && l.classList.contains('on')) stir(l, [{ filter: 'brightness(1.3)' }, {}], 420); } }
+    const on = $('lanes').querySelector('.on')?.parentElement; if (on) $('lanes').scrollTop = Math.max(0, Math.min(on.offsetTop, Math.max($('lanes').scrollTop, on.offsetTop + on.offsetHeight - $('lanes').clientHeight)));
   }
   if (!proj.items.length) return;
-  [...$('lanes').children].forEach((l, i) => {
-    const d = proj.items[i], sp = l.firstElementChild; sp.style.left = (d.from / dur) * 100 + '%'; sp.style.width = ((d.to - d.from) / dur) * 100 + '%';
+  const long = d => proj.items.filter(o => o.row === d.row && o !== d && o.to - o.from > d.to - d.from).length;
+  $('lanes').querySelectorAll('.lane').forEach(l => {
+    const i = +l.dataset.i, d = proj.items[i]; l.style.zIndex = 1 + 2 * long(d) + (i === proj.sel ? 1 : 0); const sp = l.firstElementChild; sp.style.left = (d.from / dur) * 100 + '%'; sp.style.width = ((d.to - d.from) / dur) * 100 + '%';
     sp.querySelector('span').textContent = title(d); sp.querySelector('em').textContent = status(d); sp.querySelector('.lbin').setAttribute('aria-label', 'Delete ' + title(d));
     drawCuts(l.querySelector('.cuts'), d, i === proj.sel);
-    const nm = l.querySelector('.nm'), W1 = $('strip').clientWidth / dur, off = placeless(d) ? [] : offGaps(d).sort((p, q) => p[0] - q[0]); nm.style.left = nm.style.right = ''; // the name keeps to a clear stretch of the bar
+    const nm = l.querySelector('.nm'), W1 = $('strip').clientWidth / dur, off = placeless(d) ? [] : [...offGaps(d).map(g => [g[0], g[1]]), ...mates(d).filter(o => o.from > d.from && o.to < d.to).map(o => [o.from, o.to])].sort((p, q) => p[0] - q[0]); nm.style.left = nm.style.right = ''; // the name keeps to a clear stretch of the bar
     if (off.length) { let at = d.from, best = null; for (const g of [...off, [d.to, d.to]]) { const w = (Math.min(g[0], d.to) - at) * W1 - (g[0] >= d.to ? 32 : 0); if (!best || (w > best.w && best.w < 170)) best = { a: at, w }; at = Math.max(at, g[1]); } nm.style.left = Math.max(0, (best.a - d.from) * W1) + 'px'; nm.style.right = Math.max(0, (d.to - best.a) * W1 - best.w) + 'px'; }
     for (const g of l.querySelectorAll('.grip')) { const v = d[g.dataset.e]; g.setAttribute('aria-valuemin', 0); g.setAttribute('aria-valuemax', dur.toFixed(1)); g.setAttribute('aria-valuenow', v.toFixed(1)); g.setAttribute('aria-valuetext', clock(v)); }
   });
@@ -1197,15 +1330,15 @@ for (const id of ['turn1', 'turn2', 'turn3']) {
 function drawLooks() { [...$('looks').children].forEach((b, i) => { const g = b.firstChild.getContext('2d'); g.clearRect(0, 0, 88, 88); drawText(g, 88, 88, { x: 0.5, y: 0.5, s: 1 }, { ...fresh('text', 1), ...LOOKS[i], text: 'Aa', size: 0.4 }); }); }
 function set(id, ev, key, read) { $(id).addEventListener(ev, () => { commit(id); doc[key] = read($(id)); if (id === 'font') { doc.bold = null; loadFont(); } touched(); ui(); }); }
 set('text', 'input', 'text', e => e.value); set('font', 'change', 'font', e => +e.value); 
-set('color', 'input', 'color', e => e.value); set('back2', 'input', 'back', e => e.value); set('smooth', 'input', 'smooth', e => +e.value); set('grow', 'change', 'grow', e => e.checked); set('refind', 'change', 'refind', e => e.checked); set('invert', 'change', 'invert', e => e.checked); set('power', 'input', 'power', e => +e.value);
+set('color', 'input', 'color', e => e.value); set('back2', 'input', 'back', e => e.value); set('smooth', 'input', 'smooth', e => +e.value); set('inside', 'change', 'inside', e => e.checked); set('grow', 'change', 'grow', e => e.checked); set('refind', 'change', 'refind', e => e.checked); set('invert', 'change', 'invert', e => e.checked); set('power', 'input', 'power', e => +e.value);
 set('level', 'input', 'level', e => +e.value); set('fill', 'input', 'fill', e => e.value);
 for (const [id, key, num] of [['behind', 'behind'], ['speed', 'speed', 1], ['kind', 'kind'], ['shape', 'shape'], ['align', 'align'], ['shadow', 'shadow'], ['enter', 'enter'], ['leave', 'leave'], ['how', 'how'], ['spot', 'spot']]) $(id).addEventListener('click', e => { const v = e.target.closest('button')?.dataset.v; if (!v) return; commit(); doc[key] = num ? +v : v; touched(); ui(); });
 $('mode').addEventListener('click', e => {
   const v = e.target.closest('button')?.dataset.v;
   if (!v || v === doc.mode || phase === 'following' || phase === 'recording') return;
-  commit(); video.pause(); phase = 'idle'; fixing = false; doc.lost = null; doc.mode = v;
+  commit(); video.pause(); phase = 'idle'; mend = null; doc.mode = v;
   if (v === 'points' && doc.dense && doc.pts.length > 1) { simplify(); toast(`Its path is now ${doc.pts.length} points you can edit. Undo brings the original back.`); }
-  if (v === 'points') doc.seen = [];
+  if (v === 'points') { doc.seen = []; doc.gaps = []; }
   if (v === 'follow' && boxy() && !doc.seen.length) { const p = textAt(T); doc.box.x = p.x; doc.box.y = p.y; }
   touched(); ui();
 });
@@ -1228,7 +1361,7 @@ function addNow(kind) {
   if (kind === 'captions' && hasCaptions()) { pick(proj.items.indexOf(hasCaptions())); return ui(); }
   if (kind === 'sound' && !hasSound) return toast('This video has no sound.');
   commit(); if (phase === 'armed') phase = 'idle';
-  const d = fresh(kind, dur); d.n = nextNo(d);
+  const d = fresh(kind, dur); d.n = nextNo(d); d.row = d.id; d.hue = 0;
   if (kind === 'sound') { d.from = Math.min(T, dur - 0.1); d.to = Math.min(dur, d.from + 1); } else Object.assign(d, { font: 1, size: 0.075, color: '#ffffff', behind: 'edge', back: '#000000', edge: 0.2 });
   proj.items.push(d); pick(proj.items.length - 1); touched(); ui(); if (kind === 'captions') loadFont();
 }
@@ -1236,22 +1369,28 @@ const nextNo = d => Math.max(0, ...proj.items.filter(o => (d.face ? o.face : o.k
 function place(kind, b) {
   commit(); tool = pen = null;
   const d = fresh(kind === 'focus' ? 'blur' : kind, dur); if (kind === 'focus') { d.invert = true; d.level = 5; }
-  d.n = nextNo(d); d.from = T > 0.12 && T < dur - 0.12 ? T : 0; // starts at the moment you're looking at
+  d.n = nextNo(d); d.at = T; d.row = d.id; d.hue = newHue(d); d.from = T > 0.12 && T < dur - 0.12 ? T : 0; // starts at the moment you're looking at
   const host = cover(d) && !d.invert && proj.items.find(o => cover(o) && !o.invert && lit(T, o) && gapAt(T, o) && !gapAt(T, o)[2]), hole = host && gapAt(T, host); // unless another cover has a gap here: then it fills that
-  if (hole) { d.from = Math.max(0, hole[0] - 0.1 / fps); d.to = Math.min(dur, hole[1] + 0.1 / fps); toast(`Set to fill the gap in ${title(host)}.`, false, ['Let it run on', () => { if (!proj.items.includes(d)) return; commit(); d.to = dur; touched(); ui(); catchUp(); }]); }
+  if (hole) { d.row = host.row; d.hue = host.hue; d.from = Math.max(0, hole[0] - 0.1 / fps); d.to = Math.min(dur, hole[1] + 0.1 / fps); toast(`Set to fill the gap in ${title(host)}.`, false, ['Let it run on', () => { if (!proj.items.includes(d)) return; commit(); d.to = dur; if (clash(d, d.row)) ownRow(d); touched(); ui(); catchUp(); }]); }
   if (kind === 'zoom') { const v = baseView(T); d.power = clamp(0.62 / Math.max(b.w / v.w, b.h / v.h), 1.3, 4); }
   if (kind === 'image') { d.pic = toolPic; d.fill = '#ff3b30'; }
   d.x = b.x; d.y = b.y; Object.assign(d.box, label(d) ? plainBox() : { x: b.x, y: b.y, w: b.w, h: b.h });
   proj.items.push(d); pick(proj.items.length - 1); touched(); ui();
   if (kind === 'text') { loadFont(); if (matchMedia('(hover:hover)').matches) { $('text').focus({ preventScroll: true }); $('text').select(); } }
 }
-// A copy keeps the style and the movement, and sits a little to the side.
-function copyAt(i) {
+// A copy of something tracked by what's in the video is a new thing to place and track. Anything else keeps its movement.
+function copyAt(i, along) {
   const o = proj.items[i]; if (!o || phase === 'following' || phase === 'recording') return;
   commit(); video.pause(); if (phase === 'armed') phase = 'idle';
-  const d = JSON.parse(JSON.stringify(o)); d.id = Math.random().toString(36).slice(2, 9); const at = textAt(T, o), dx = at.x > 0.8 ? -0.05 : 0.05, dy = at.y > 0.8 ? -0.06 : 0.06;
-  d.x += dx; d.y += dy; d.box.x += dx; d.box.y += dy; for (const q of d.pts) { q.x += dx; q.y += dy; }
-  d.n = nextNo(d); proj.items.splice(i + 1, 0, d); pick(i + 1); touched(); ui(); toast(`Copied. It moves the same way as the first one.`);
+  const d = JSON.parse(JSON.stringify(o)); d.id = newId(); ownRow(d); const at = textAt(T, o), dx = at.x > 0.8 ? -0.05 : 0.05, dy = at.y > 0.8 ? -0.06 : 0.06, anew = !along && o.mode === 'follow' && o.seen.length > 0;
+  if (anew) {
+    const L = lookAt(T, o), s = between(o.seen, T), z = o.grow || !boxy(o) ? s.s : 1; wear(d, readLook(L)); delete d.parts; delete d.part;
+    Object.assign(d, { x: at.x, y: at.y, pts: [], seen: [], gaps: [], at: T, from: T > 0.12 && T < dur - 0.12 ? T : 0, to: dur }); d.box = { ...d.box, x: s.x, y: s.y, w: L.box.w * z, h: L.box.h * z }; if (label(o)) d.size *= o.grow ? at.s : 1;
+  } else if (untracked(o)) d.at = T;
+  d.x += dx; d.y += dy; d.box.x += dx; d.box.y += dy; for (const q of [...d.pts, ...d.seen]) { q.x += dx; q.y += dy; }
+  d.n = nextNo(d); proj.items.splice(i + 1, 0, d); pick(i + 1); touched(); ui();
+  if (anew) toast('Copied. Drag it onto something else, then track it.', false, ['Move it with the first one', () => { if (doc !== d || phase !== 'idle') return; travel(past, future); copyAt(proj.items.findIndex(p => p.id === o.id), true); }]);
+  else toast(untracked(o) ? 'Copied. Place it, and track them all together.' : 'Copied. It moves the same way as the first one.');
 }
 /* Pictures and stickers */
 $('what').addEventListener('click', e => {
@@ -1403,7 +1542,7 @@ async function coverFaces() {
   if (good.length) {
     commit();
     for (const c of good) {
-      const d = fresh('pixelate', dur), e = 1 / fps, t0 = c.pts[0].t, t1 = c.pts[c.pts.length - 1].t; d.face = true; d.level = 8; d.n = nextNo(d); d.aim = true;
+      const d = fresh('pixelate', dur), e = 1 / fps, t0 = c.pts[0].t, t1 = c.pts[c.pts.length - 1].t; d.face = true; d.level = 8; d.n = nextNo(d); d.aim = true; d.row = d.id; d.hue = newHue(d);
       d.box = { x: 0, y: 0, w: c.w * 1.35 / iw, h: c.h * 1.45 / ih };
       d.pts = c.pts.map(q => ({ t: q.t, x: q.x / iw, y: (q.y - c.h * q.s * 0.06) / ih, s: q.s, ...(q.j ? { j: 1 } : {}) })); d.seen = d.pts.map(q => ({ ...q })); d.x = d.box.x = d.pts[0].x; d.y = d.box.y = d.pts[0].y; d.gaps = c.gaps;
       d.from = t0 - a < e * 1.5 ? 0 : Math.max(0, t0 - e * 0.5); d.to = b - t1 < e * 2.5 && !me.stop ? dur : Math.min(dur, t1 + e * 1.5); if (d.to - d.from < 0.1) d.to = Math.min(dur, d.from + 0.1), d.from = Math.min(d.from, d.to - 0.05);
@@ -1441,9 +1580,10 @@ $('menu').addEventListener('click', e => { const k = e.target.closest('button')?
 addEventListener('pointerdown', e => { if (!$('menu').hidden && !e.target.closest('#menu,#hideBtn')) closeMenu(); }, true);
 $('shape9').addEventListener('click', e => { const v = e.target.closest('button')?.dataset.v; if (v === undefined) return; commit(); proj.shape.r = +v; sizing = true; touched(); ui(); });
 $('keepOn').addEventListener('change', e => { commit(); proj.shape.on = e.target.value; touched(); ui(); });
+$('row').addEventListener('change', e => toRow(e.target.value));
 $('dup').onclick = $('dupe').onclick = () => copyAt(proj.sel);
 $('del').onclick = $('bin').onclick = () => { remove(); over.focus({ preventScroll: true, focusVisible: false }); };
-$('clear').onclick = () => { commit(); const p = textAt(T); Object.assign(doc, { x: p.x, y: p.y, pts: [], seen: [], dense: true }); delete doc.parts; delete doc.part; if (boxy()) { doc.box.x = p.x; doc.box.y = p.y; } doc.lost = null; fixing = false; phase = 'idle'; touched(); ui(); };
+$('clear').onclick = () => { commit(); const p = textAt(T); Object.assign(doc, { x: p.x, y: p.y, pts: [], seen: [], dense: true }); delete doc.parts; delete doc.part; if (boxy()) { doc.box.x = p.x; doc.box.y = p.y; } doc.gaps = []; doc.at = T; mend = null; phase = 'idle'; touched(); ui(); };
 async function loadFont() { try { await document.fonts.load(`${weight(doc)} 40px "${FONTS[doc.font][1]}"`, doc.text || 'A'); } catch {} draw(); }
 const loadFonts = () => Promise.all(proj.items.filter(d => d.kind === 'text' || d.kind === 'captions').map(d => document.fonts.load(`${weight(d)} 40px "${FONTS[d.font][1]}"`, d.text || 'A').catch(() => {}))).then(draw);
 const HOW = { follow: ['It sticks to something in the video.', 'The cover sticks to something in the video.'], drag: ['Move it by hand while the video plays.', 'Move the cover by hand while the video plays.'], points: ['Place it at a few moments. The gaps fill in.', 'Place the cover at a few moments. The gaps fill in.'] };
@@ -1463,7 +1603,7 @@ function ui() {
   const busy = phase === 'following' || phase === 'recording' || !!writing, c = boxy(), has = doc.kind !== 'none';
   const v = (id, x) => { if ($(id).value !== String(x)) $(id).value = x; };
   for (const k of ['text', 'font', 'color', 'smooth', 'level', 'fill', 'track', 'lead', 'edge', 'backA', 'round', 'pad', 'alpha', 'shade']) v(k, doc[k]);
-  v('power', doc.power); $('refind').checked = doc.refind; $('invert').checked = doc.invert; v('palpha', doc.alpha); v('pfill', doc.fill);
+  v('power', doc.power); $('refind').checked = doc.refind; $('inside').checked = doc.inside !== false; $('invert').checked = doc.invert; v('palpha', doc.alpha); v('pfill', doc.fill);
   v('back2', doc.back); $('grow').checked = doc.grow; $('levelOut').textContent = doc.level;
   for (const r of document.querySelectorAll('#panel input[type=range]')) r.style.setProperty('--p', (r.value - r.min) / (r.max - r.min) * 100 + '%');
   showTurn(); showSize(); partUi();
@@ -1478,7 +1618,8 @@ function ui() {
   $('modeSay').textContent = HOW[doc.mode][+c].replace('cover', doc.kind === 'zoom' ? 'zoom' : 'cover'); const caps = doc.kind === 'captions'; $('textLook').hidden = doc.kind !== 'text' && !caps; $('text').hidden = caps; $('rowTurn1').hidden = caps; $('fxLook').hidden = !label(doc); $('zoomLook').hidden = doc.kind !== 'zoom'; $('soundLook').hidden = doc.kind !== 'sound'; $('capLook').hidden = !caps; $('moveLook').hidden = placeless(); if (caps) capUi();
   $('shapeSec').hidden = has || !ready; for (const b of $('shape9').children) b.setAttribute('aria-pressed', Math.abs(b.dataset.v - proj.shape.r) < 0.001);
   $('rowKeep').hidden = !proj.shape.r; const can = proj.items.filter(d => !placeless(d)), ks = can.map(d => d.id + title(d)).join('|') + proj.shape.on; if ($('keepOn').dataset.k !== ks) { $('keepOn').dataset.k = ks; $('keepOn').replaceChildren(...[{ id: '', t: 'Nothing, I’ll drag it' }, ...can.map(d => ({ id: d.id, t: title(d) }))].map(o => { const e = document.createElement('option'); e.value = o.id; e.textContent = o.t.slice(0, 40); return e; })); $('keepOn').value = can.some(d => d.id === proj.shape.on) ? proj.shape.on : ''; }
-  $('rowRefind').hidden = doc.mode !== 'follow'; $('split').disabled = !has || busy || caps; $('dup').hidden = !has || caps; $('picLook').hidden = doc.kind !== 'image'; $('rowPfill').hidden = doc.pic[0] !== 's'; $('coverLook').hidden = !cover();
+  { const l = has && !caps ? proj.items.filter((o, i) => o !== doc && mixes(o, doc) && proj.items.findIndex(p => p !== doc && p.row === o.row) === i) : []; $('rowRow').hidden = !l.length; const ks = doc.id + doc.row + l.map(o => o.row + title(o)).join('|'); if ($('row').dataset.k !== ks) { $('row').dataset.k = ks; $('row').replaceChildren(...[{ v: '', t: 'Its own' }, ...l.map(o => ({ v: o.row, t: 'With ' + title(o) }))].map(o => { const e = document.createElement('option'); e.value = o.v; e.textContent = o.t.slice(0, 40); return e; })); } $('row').value = l.some(o => o.row === doc.row) ? doc.row : ''; }
+  $('rowInside').hidden = doc.kind !== 'text' || doc.mode !== 'follow'; $('rowRefind').hidden = doc.mode !== 'follow'; $('split').disabled = !has || busy || caps; $('dup').hidden = !has || caps; $('picLook').hidden = doc.kind !== 'image'; $('rowPfill').hidden = doc.pic[0] !== 's'; $('coverLook').hidden = !cover();
   $('rowLevel').hidden = doc.kind === 'block'; $('rowFill').hidden = doc.kind !== 'block'; $('weak').hidden = doc.kind === 'block' || doc.level > 5 || doc.invert;
   $('rowSpeed').hidden = doc.mode !== 'drag'; $('fine').hidden = doc.mode === 'points'; $('rowGrow').hidden = doc.mode !== 'follow'; $('clear').hidden = !doc.pts.length;
   $('clear').disabled = phase !== 'idle'; $('lblBack').hidden = doc.behind === 'none'; $('del').disabled = busy;
@@ -1510,8 +1651,8 @@ addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && !typing && e.key.toLowerCase() === 'd' && doc.kind !== 'none') { e.preventDefault(); return copyAt(proj.sel); }
   if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === 'Escape' && phase === 'armed') { phase = 'idle'; return ui(); }
-  if (e.key === 'Escape' && phase === 'idle') { if (tool) tool = pen = null; else if (fixing) fixing = false; else pick(-1); return ui(); }
-  const quick = { i: () => setStart(T), o: () => setEnd(T), s: split, t: () => { const g = coach.acts?.find(a => /^(Track it|Keep tracking|Track from here)$/.test(a.t)); g?.f(); } }[e.key.toLowerCase()];
+  if (e.key === 'Escape' && phase === 'idle') { if (tool) tool = pen = null; else if (mend?.fix) mend = null; else pick(-1); return ui(); }
+  const quick = { i: () => setStart(T), o: () => setEnd(T), s: split, t: () => { const g = coach.acts?.find(a => /^(Track|Keep tracking)/.test(a.t)); g?.f(); } }[e.key.toLowerCase()];
   if (quick && ready && phase === 'idle' && doc.kind !== 'none') { e.preventDefault(); return quick(); }
   if (e.key === ' ' && !/^(BUTTON|INPUT)$/.test(el.tagName)) { e.preventDefault(); return play(); }
   if ((e.key === 'Delete' || e.key === 'Backspace') && !el.closest('button')) { e.preventDefault(); return remove(); }
@@ -1534,7 +1675,7 @@ let stripTimer; const roStrip = new ResizeObserver(() => { clearTimeout(stripTim
 
 async function load(blob, name, opts = {}) {
   if (phase === 'following') job.stop = true;
-  const id = ++loadId; ready = false; writing = null; sizing = false; phase = 'idle'; media = null; tool = pen = null; fixing = false; past = []; future = [];
+  const id = ++loadId; ready = false; writing = null; sizing = false; phase = 'idle'; media = null; tool = pen = null; mend = null; past = []; future = [];
   file = blob; isSample = !!opts.sample; video.pause();
   if (video.src) URL.revokeObjectURL(video.src);
   $('name').textContent = isSample ? 'Sample clip. Try it, then open your own.' : name; fileName = name;
@@ -1661,8 +1802,8 @@ $('save').onclick = async () => {
   try {
     const r = await makeVideo(me); if (!r || me !== turnNo) return;
     result = r; conv = null; $('dt').textContent = 'Your video is ready';
-    const and = l => l.map(title).join(', ').replace(/, ([^,]*)$/, ' and $1'), stuck = proj.items.filter(d => cover(d) && d.lost == null && d.mode === 'follow' && !d.pts.length), gone = proj.items.filter(d => cover(d) && d.lost != null), off = proj.items.filter(d => cover(d) && !d.invert && d.lost == null && d.gaps.length);
-    $('dp').textContent = (stuck.length ? `${and(stuck)} ${stuck.length > 1 ? 'aren’t tracked, so they stay' : 'isn’t tracked, so it stays'} in one spot. ` : '') + (gone.length ? `${and(gone)} lost track part way, so check that nothing shows. ` : '') + (off.length ? `${and(off)} went out of sight and came back, so check the scene changes. ` : '') + `${r.w} × ${r.h}, ${(r.blob.size / 1e6).toFixed(1)} MB.` + (r.silent ? ' The sound couldn’t be copied from this file.' : '') + (r.codec !== 'avc' ? ' This browser saved it in a newer format, so an older player may not open it.' : '');
+    const and = l => l.map(title).join(', ').replace(/, ([^,]*)$/, ' and $1'), stuck = proj.items.filter(d => cover(d) && untracked(d)), off = proj.items.filter(d => cover(d) && !d.invert && holesOf(d).some(h => !h.g[3]?.ok));
+    $('dp').textContent = (stuck.length ? `${and(stuck)} ${stuck.length > 1 ? 'aren’t tracked, so they stay' : 'isn’t tracked, so it stays'} in one spot. ` : '') + (off.length ? `${and(off)} ${off.length > 1 ? 'have' : 'has'} gaps where ${off.length > 1 ? 'they were' : 'it was'} out of sight, so check that nothing shows there. ` : '') + `${r.w} × ${r.h}, ${(r.blob.size / 1e6).toFixed(1)} MB.` + (r.silent ? ' The sound couldn’t be copied from this file.' : '') + (r.codec !== 'avc' ? ' This browser saved it in a newer format, so an older player may not open it.' : '');
     $('result').src = URL.createObjectURL(r.blob); $('result').hidden = $('dsave').hidden = false; $('dsave').disabled = false;
   } catch (e) {
     if (me !== turnNo) return; console.error(e);

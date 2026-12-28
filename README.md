@@ -36,11 +36,14 @@ Photo editing, built on the same tools and the same way of working.
 
 1. Open a video and pause where you want something to begin.
 2. Click the thing you want to work on, or draw a box around it. Resize or turn the frame to fit.
-3. Choose what goes on it, **on it** or **near it**, and press **Track it**.
-4. Move to where it should stop and press **End here**, next to the playhead.
-5. To change its angle, size or style partway, pause there and adjust it.
-6. If the thing goes out of sight, that part of the bar is striped. Click the stripes to track it there, or keep it on.
-7. Press **Save video**.
+3. Choose what goes on it, **on it** or **near it**.
+4. Place as many things as you like, then press **Track all**. They're tracked together in one go, each in its own color.
+5. Move to where it should stop and press **End here**, next to the playhead.
+6. To change its angle, size or style partway, pause there and adjust it.
+7. If something goes out of sight, that part of its bar is striped and you're taken to it. Click where the thing is and press **Track it here**, or leave it off.
+8. If a tracker is ever off target, pause there, drag it back and press **Track from here**.
+9. Drag a bar onto another row to put both on one row, in one color.
+10. Press **Save video**.
 
 Hiding something private? Use **Block** or a high strength, then watch the saved video through before you share it. Tracking and face finding can miss things.
 

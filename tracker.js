@@ -97,6 +97,9 @@ class Tracker {
     return sum / Math.max(n, 2);
   }
 
+  // How much the picture at its current spot still looks like it did at the start.
+  like(img) { return this.score(img, this.fine, this.first, this.x, this.y, this.s, this.a); }
+
   // Creep uphill from a rough position to the best nearby one, in ever smaller steps.
   climb(img, t, p, step) {
     // Sudden size changes are nearly always a mistake, so they have to earn their place.
@@ -117,7 +120,7 @@ class Tracker {
   }
 
   // Look for the object anywhere in the frame, at several sizes. Used after it has been out of sight.
-  hunt(img, least = 0.9) { // strict on purpose: matching the wrong thing is worse than not finding it
+  hunt(img, least = 0.9, veto = null) { // strict on purpose: matching the wrong thing is worse than not finding it
     this.whole = this.thumb(img);
     const was = this.s, tilt = this.a, hits = [];
     for (const s of [0.6, 0.78, 1, 1.28, 1.65]) {
@@ -135,9 +138,10 @@ class Tracker {
       tried.push([x, y, s]); this.s = s; this.a = 0;
       const c = this.climb(img, this.first, { x, y, s, a: 0 }, st / 2), rich = this.read(img, this.fine, c.x, c.y, c.s, c.a, new Float32Array(this.fine.length)) / this.detail;
       if (rich < 0.5 || rich > 2) continue; // much flatter or busier than the real thing
+      if (veto?.({ x: c.x, y: c.y, w: this.w * c.s, h: this.h * c.s })) continue; // something else has that spot
       if (!best || c.q > best.q) best = c;
     }
-    this.s = was; this.a = tilt;
+    this.s = was; this.a = tilt; this.near = best;
     if (!best || best.q < least + (best.s < 0.8 ? 0.03 : 0)) return null; // small matches are blurrier, so they look alike more easily
     Object.assign(this, { x: best.x, y: best.y, s: best.s, a: best.a, vx: 0, vy: 0, miss: 0, cut: false });
     this.lately = this.learn(img, this.fine); this.latelyC = this.learn(img, this.coarse);
