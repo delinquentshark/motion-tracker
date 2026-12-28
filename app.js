@@ -33,8 +33,9 @@ let proj = { items: [], sel: -1, cut: { a: 0, b: 1 }, shape: { r: 0, x: 0.5, y: 
 const cover = (d = doc) => d.kind === 'pixelate' || d.kind === 'blur' || d.kind === 'block'; // hides something
 const boxy = (d = doc) => cover(d) || d.kind === 'zoom'; // sits exactly on what it tracks
 const placeless = (d = doc) => d.kind === 'sound' || d.kind === 'captions'; // has times but nothing to drag on the video
+let picking = false, where = 'on', waiting = null; // picking = something in the video is framed and nothing is on it yet
 let sizing = false, writing = null, lineSel = -1, hasSound = false;
-function pick(i) { if (i >= 0) sizing = false; lineSel = -1; tool = pen = null; proj.sel = clamp(i, -1, proj.items.length - 1); doc = proj.items[proj.sel] || fresh('none', dur); fixing = false; if (phase === 'armed') phase = 'idle'; }
+function pick(i) { picking = false; if (i >= 0) sizing = false; lineSel = -1; tool = pen = null; proj.sel = clamp(i, -1, proj.items.length - 1); doc = proj.items[proj.sel] || fresh('none', dur); fixing = false; if (phase === 'armed') phase = 'idle'; learn(); }
 function restore(json) {
   const p = JSON.parse(json);
   proj = p.items ? p : { items: [{ ...fresh('text', dur), aim: true, ...p }], sel: 0 }; // projects from before there were several objects
@@ -55,6 +56,7 @@ let fixing = false, job = null, progress = 0, ready = false, loadId = 0;
 
 const snap = () => JSON.stringify(proj);
 function commit(key = '') { // call before a change; quick repeats of the same change count as one
+  if (picking) return; // nothing has been added yet
   const now = Date.now();
   if (key && key === lastKey && now - lastAt < 1200) { lastAt = now; return; }
   lastKey = key; lastAt = now;
@@ -68,9 +70,82 @@ function travel(a, b) {
   touched(); ui();
 }
 
+/* ---------- Parts: one object whose look changes partway ----------
+   d.parts lists where each part starts and how it looks. The part being edited (d.part) lives in the object's own fields,
+   so everything that edits an object edits that part. Movement belongs to the whole object. */
+const looksOf = d => (cover(d) ? ['kind', 'level', 'shape', 'fill', 'rot'] : d.kind === 'zoom' ? ['power'] : label(d) ? [...Object.keys(PLAIN), 'font', 'size', 'color', 'behind', 'back', 'fill', 'rot'] : []);
+const readLook = d => { const v = {}; for (const k of looksOf(d)) v[k] = d[k]; if (cover(d)) { v.bw = d.box.w; v.bh = d.box.h; } return v; };
+function wear(d, v) { for (const k in v) if (k === 'bw') d.box.w = v.bw; else if (k === 'bh') d.box.h = v.bh; else d[k] = v[k]; }
+const partAt = (t, d = doc) => { let i = 0; if (d.parts) while (i < d.parts.length - 1 && t >= d.parts[i + 1].t - 0.5 / fps) i++; return i; };
+const partStart = (d, i) => (i ? d.parts[i].t : d.from), partEnd = (d, i) => (d.parts && i < d.parts.length - 1 ? d.parts[i + 1].t : d.to);
+const stow = d => { if (d.parts) d.parts[d.part].v = readLook(d); };
+const GLIDE = ['rot', 'bw', 'bh', 'size', 'alpha', 'power', 'backA', 'round', 'pad', 'edge', 'track', 'lead'];
+// How d looks at time t. A smooth change finishes exactly where the new part starts, so that moment looks the way it was set.
+function lookAt(t, d) {
+  if (!d.parts) return d;
+  const i = partAt(t, d), get = j => (j === d.part ? readLook(d) : d.parts[j].v), v = { ...get(i) }, n = d.parts[i + 1];
+  if (n && !n.cut) {
+    const win = Math.min(0.3, (n.t - Math.max(partStart(d, i), d.from)) / 2), u = win > 0.01 ? clamp((t - (n.t - win)) / win, 0, 1) : 0;
+    if (u > 0) { const k = u * u * (3 - 2 * u), b = get(i + 1); for (const key of GLIDE) if (typeof v[key] === 'number' && typeof b[key] === 'number') { let gap = b[key] - v[key]; if (key === 'rot') gap = ((gap + 180) % 360 + 360) % 360 - 180; v[key] += gap * k; } }
+  }
+  const o = { ...d, box: { ...d.box } }; wear(o, v); return o;
+}
+let scope = 'here', known = null;
+const canPart = (d = doc) => !placeless(d) && d.kind !== 'none' && (d.pts.length > 1 || !!d.parts);
+const learn = () => { known = { d: doc, part: doc.part || 0, v: readLook(doc) }; };
+// Runs after every edit: a change to the look partway along starts a new part there, unless it's meant for the whole object.
+function sortParts() {
+  if (doc.kind === 'none') return void (known = null);
+  if (!known || known.d !== doc || known.part !== (doc.part || 0)) return learn();
+  const now = readLook(doc), diff = Object.keys(now).filter(k => now[k] !== known.v[k]);
+  if (!diff.length) return;
+  if (scope === 'all') { if (doc.parts) for (const p of doc.parts) for (const k of diff) if (p.v) p.v[k] = now[k]; }
+  else if (canPart() && (phase === 'idle' || phase === 'armed') && T <= doc.to + 1e-3 && T > Math.max(doc.from, partStart(doc, partAt(T))) + 1.2 / fps) {
+    if (!doc.parts) { doc.parts = [{ t: 0, v: null }]; doc.part = 0; }
+    doc.parts[doc.part].v = known.v; doc.parts.splice(++doc.part, 0, { t: T, v: null });
+    const d = doc, at = T; toast(`Changed from ${clock(T)} on.`, false, ['Change all of it', () => wholeThing(d, at)]);
+  }
+  learn();
+}
+function syncPart() { // the playhead moved into another part: that's the one to edit now
+  if (!doc.parts || !video.paused || hold || phase === 'following' || phase === 'recording') return false;
+  const i = partAt(T); if (i === doc.part) return false;
+  stow(doc); wear(doc, doc.parts[i].v); doc.part = i; learn(); return true;
+}
+function wholeThing(d, at) { // turn the newest change into one for the whole object
+  const i = d === doc && doc.parts ? doc.parts.findIndex((p, j) => j && p.t === at) : -1; if (i < 1 || busyNow()) return;
+  commit(); stow(doc); const a = doc.parts[i - 1].v, b = doc.parts[i].v;
+  for (const k in b) if (b[k] !== a[k]) for (const p of doc.parts) p.v[k] = b[k];
+  dropPart(i);
+}
+function dropPart(i) {
+  stow(doc); doc.parts.splice(i, 1); doc.part = Math.min(partAt(T), doc.parts.length - 1); wear(doc, doc.parts[doc.part].v);
+  if (doc.parts.length < 2) { delete doc.parts; delete doc.part; }
+  learn(); touched(); ui();
+}
+// Give one part its own bar. What came before and after stays as it was.
+function ownTrack(i) {
+  if (!doc.parts || busyNow()) return;
+  commit(); video.pause(); stow(doc);
+  const a = Math.max(doc.from, partStart(doc, i)), b = Math.min(doc.to, partEnd(doc, i)), base = JSON.stringify(doc), add = [];
+  const make = (from, to, j) => { const d = JSON.parse(base); d.id = Math.random().toString(36).slice(2, 9); d.from = from; d.to = to; if (d.lost != null && d.lost >= to) d.lost = null; if (j !== undefined) { wear(d, d.parts[j].v); delete d.parts; delete d.part; } return d; };
+  const mid = make(a, b, i), after = b < doc.to - 0.05 ? make(b, doc.to) : null;
+  if (a > doc.from + 0.05) { doc.to = a; if (doc.lost != null && doc.lost >= a) doc.lost = null; add.push(mid); } else { proj.items.splice(proj.sel, 1, mid); }
+  if (after) add.push(after);
+  for (const d of add) { d.n = nextNo(d); proj.items.splice(proj.sel + 1 + add.indexOf(d), 0, d); }
+  for (const d of proj.items) tidy(d);
+  pick(proj.items.indexOf(mid)); touched(); seek(Math.max(a + 0.5 / fps, Math.min(T, b - 0.5 / fps))); ui(); toast('That part has its own bar now.', true);
+}
+function tidy(d) { // forget parts that fall outside the bar
+  if (!d.parts) return; stow(d);
+  let i = d.parts.length - 1; while (i > 0 && d.parts[i].t >= d.to - 0.5 / fps) i--; d.parts.length = i + 1;
+  let j = 0; while (j < d.parts.length - 1 && d.parts[j + 1].t <= d.from + 0.5 / fps) j++; d.parts.splice(0, j); d.part = 0; wear(d, d.parts[0].v);
+  if (d.parts.length < 2) { delete d.parts; delete d.part; }
+}
+
 /* ---------- Where is an object at time t? ---------- */
 let smoothed = new WeakMap();
-function touched() { smoothed.delete(doc); camPaths.delete(doc); saveSoon(); }
+function touched() { sortParts(); smoothed.delete(doc); camPaths.delete(doc); saveSoon(); }
 function smoothPath(d = doc) {
   const kept = smoothed.get(d); if (kept) return kept;
   const done = v => { smoothed.set(d, v); return v; };
@@ -132,14 +207,14 @@ function simplify() { // keep only the points that shape the path
 /* ---------- Drawing (the preview and the saved video share drawAll) ---------- */
 // Covers go under text. src is the plain frame that covers are made from. Returns each object's outline.
 function drawAll(g, w, h, t, src, sw, sh, place) {
-  const out = new Map(), holes = proj.items.filter(d => cover(d) && d.invert && shown(t, d) && !(d.lost != null && t > d.lost + 0.5 / fps)).map(d => { const p = place?.(d) || textAt(t, d), s = d.grow ? p.s : 1; return { x: p.x * w, y: p.y * h, w: d.box.w * w * s, h: d.box.h * h * s, rot: d.rot, shape: d.shape }; }); // what every Focus leaves clear
+  const out = new Map(), holes = proj.items.filter(d => cover(d) && d.invert && shown(t, d) && !(d.lost != null && t > d.lost + 0.5 / fps)).map(d0 => { const d = lookAt(t, d0), p = place?.(d0) || textAt(t, d0), s = d.grow ? p.s : 1; return { x: p.x * w, y: p.y * h, w: d.box.w * w * s, h: d.box.h * h * s, rot: d.rot, shape: d.shape }; }); // what every Focus leaves clear
   for (const text of [false, true]) for (const d of text ? proj.items : [...proj.items].sort((a, b) => b.invert - a.invert)) {
     if (placeless(d) || label(d) !== text) continue;
-    if (!shown(t, d)) { if (cover(d) && d.invert && lit(t, d)) drawCover(g, w, h, textAt(t, d), d, src, sw, sh, holes); continue; } // Focus with nothing in sight hides it all
-    const p = place?.(d) || textAt(t, d);
+    if (!shown(t, d)) { if (cover(d) && d.invert && lit(t, d)) drawCover(g, w, h, textAt(t, d), lookAt(t, d), src, sw, sh, holes); continue; } // Focus with nothing in sight hides it all
+    const p = place?.(d) || textAt(t, d), L = lookAt(t, d);
     if (d.kind === 'zoom') { if (place && d === doc) out.set(d, { x: p.x * w, y: p.y * h, w: d.box.w * w * (d.grow ? p.s : 1), h: d.box.h * h * (d.grow ? p.s : 1), rot: 0 }); continue; }
-    if (!text) { out.set(d, drawCover(g, w, h, p, d, src, sw, sh, holes)); continue; }
-    const fx = place && video.paused ? null : entrance(t, d), e = fx ? { ...d, alpha: d.alpha * fx.a } : d;
+    if (!text) { out.set(d, drawCover(g, w, h, p, L, src, sw, sh, holes)); continue; }
+    const fx = place && video.paused ? null : entrance(t, d), e = fx ? { ...L, alpha: L.alpha * fx.a } : L;
     g.save(); if (fx) { g.translate(p.x * w, p.y * h + fx.y * h); g.scale(fx.s, fx.s); g.translate(-p.x * w, -p.y * h); }
     out.set(d, d.kind === 'image' ? drawPic(g, w, h, p, e) : drawText(g, w, h, p, e, !!place)); g.restore();
   }
@@ -293,7 +368,7 @@ function baseView(t) {
 function viewAt(t) {
   const v = baseView(t);
   for (const d of proj.items) if (d.kind === 'zoom' && lit(t, d)) {
-    const len = Math.min(0.6, (d.to - d.from) / 2), k = ease(Math.min(d.from <= 0.02 ? 1 : clamp((t - d.from) / len, 0, 1), d.to >= dur - 0.02 ? 1 : clamp((d.to - t) / len, 0, 1))), c = camAt(d, t), z = 1 + (d.power - 1) * k;
+    const len = Math.min(0.6, (d.to - d.from) / 2), k = ease(Math.min(d.from <= 0.02 ? 1 : clamp((t - d.from) / len, 0, 1), d.to >= dur - 0.02 ? 1 : clamp((d.to - t) / len, 0, 1))), c = camAt(d, t), z = 1 + (lookAt(t, d).power - 1) * k;
     v.cx += (c.x - v.cx) * k; v.cy += (c.y - v.cy) * k; v.w /= z; v.h /= z;
   }
   v.cx = clamp(v.cx, v.w / 2, 1 - v.w / 2); v.cy = clamp(v.cy, v.h / 2, 1 - v.h / 2);
@@ -318,10 +393,19 @@ function showView() {
   c.width = Math.round(fw * r); c.height = Math.round(fh * r); const g = c.getContext('2d'); g.setTransform(r, 0, 0, r, 0, 0);
   if (!playing && proj.shape.r) { g.fillStyle = '#0b0c10b0'; g.beginPath(); g.rect(0, 0, fw, fh); g.rect(out.x, out.y, out.w, out.h); g.fill('evenodd'); g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.strokeRect(out.x + 0.75, out.y + 0.75, out.w - 1.5, out.h - 1.5); }
   drawCaptions(g, out.x, out.y, out.w, out.h, T);
-  if (!playing && doc.kind === 'zoom' && lit(T, doc) && phase === 'idle') { const z = { ...doc }, b = baseView(T), q = textAt(T, z), vw = b.w / doc.power, vh = b.h / doc.power, zx = clamp(q.x, vw / 2, 1 - vw / 2), zy = clamp(q.y, vh / 2, 1 - vh / 2); g.setLineDash([7, 5]); g.strokeStyle = '#fff'; g.lineWidth = 2; g.strokeRect((zx - vw / 2) * fw, (zy - vh / 2) * fh, vw * fw, vh * fh); }
+  if (!playing && doc.kind === 'zoom' && lit(T, doc) && phase === 'idle') { const z = lookAt(T, doc), b = baseView(T), q = textAt(T, doc), vw = b.w / z.power, vh = b.h / z.power, zx = clamp(q.x, vw / 2, 1 - vw / 2), zy = clamp(q.y, vh / 2, 1 - vh / 2); g.setLineDash([7, 5]); g.strokeStyle = '#fff'; g.lineWidth = 2; g.strokeRect((zx - vw / 2) * fw, (zy - vh / 2) * fh, vw * fw, vh * fh); }
+}
+// A newly selected object's outline settles into place, so it's clear what was picked.
+let land = { id: '', at: 0 };
+function landing(id) { // 0 when just picked, 1 when settled
+  if (land.id !== id) land = { id, at: id && !less.matches ? performance.now() : 0 };
+  const u = clamp((performance.now() - land.at) / 300, 0, 1); if (u < 1) requestAnimationFrame(draw);
+  return 1 - (1 - u) ** 3;
 }
 let box = null, outlines = new Map(); // where things are on screen, for grabbing them
-const armedBox = () => doc.kind !== 'none' && !placeless() && doc.mode === 'follow' && phase === 'idle' && !tool && (boxy() || doc.aim) && (!doc.seen.length || fixing || doc.lost != null);
+const armedBox = () => (picking && doc.kind === 'none' && phase === 'idle' && !tool) || doc.kind !== 'none' && !placeless() && doc.mode === 'follow' && phase === 'idle' && !tool && (boxy() || doc.aim) && (!doc.seen.length || fixing || doc.lost != null);
+// With nothing selected, clicking the video picks what's there.
+const open4pick = () => ready && doc.kind === 'none' && !tool && phase === 'idle' && !sizing && !finding && !writing && !picking;
 // A new text first needs to be shown what to track.
 const aiming = () => label(doc) && doc.mode === 'follow' && !doc.aim && !doc.still && !doc.seen.length && phase === 'idle' && !tool && shown(T);
 // The picture to make covers from. The player gives nothing while it jumps to a new moment,
@@ -333,12 +417,15 @@ function plainFrame() {
   if (video.paused && proj.items.some(d => cover(d))) { const k = Math.min(1, 960 / Math.max(W, H)); still0.width = W * k; still0.height = H * k; still0.getContext('2d').drawImage(video, 0, 0, still0.width, still0.height); }
   return video;
 }
+// The tracking frame can be turned to fit a tilted thing. A cover is its own frame, so it has just the one angle.
+const frameRot = () => (boxy() ? doc.rot : doc.box.rot || 0);
 // The tracking frame is sized for when following first started; later the thing may look bigger or smaller.
 const zoom = () => (doc.seen.length && (!boxy() || doc.grow) ? between(doc.seen, T).s : 1);
 const frameBox = () => { const z = zoom(), b = doc.box; return { x: b.x, y: b.y, w: b.w * z, h: b.h * z, z }; };
 function draw() {
   const r = devicePixelRatio || 1, w = over.clientWidth, h = over.clientHeight;
   if (!w || !ready) return;
+  if (syncPart()) queueMicrotask(ui);
   if (over.width !== Math.round(w * r)) over.width = Math.round(w * r);
   if (over.height !== Math.round(h * r)) over.height = Math.round(h * r);
   octx.setTransform(r, 0, 0, r, 0, 0); octx.clearRect(0, 0, w, h);
@@ -349,18 +436,21 @@ function draw() {
   // While a cover's frame is being placed, show the cover inside the frame.
   outlines = drawAll(octx, w, h, T, src, src?.videoWidth || src?.width, src?.videoHeight || src?.height, d => (armed && boxy() && d === doc ? { x: doc.box.x, y: doc.box.y, s: zoom() } : null));
   box = outlines.get(doc) || null;
+  const k = landing(still && !tool && (doc.kind !== 'none' || picking) ? doc.id + (doc.aim && armed ? 'f' : '') : '');
+  if (box && armed && label(doc) && still) tie(frameBox(), w, h, k);
   if (box && still && !tool && !(armed && boxy())) {
-    outline(box);
-    const c = from(box, box.w / 2 + 4, box.h / 2 + 4); knob(c.x, c.y, '#fff');
+    outline(box, k);
+    const c = cornerSpot(box, w, h); knob(c.x, c.y, '#fff');
   }
-  if (box && still && !tool && phase === 'idle' && doc.kind !== 'zoom') spinner(box, w, h);
+  if (box && still && !tool && (phase === 'idle' || phase === 'armed') && doc.kind !== 'zoom') spinner(box, w, h);
   let b = null;
   if (armed) b = frameBox();
   else if (doc.mode === 'follow' && doc.seen.length && (phase === 'following' || (still && !boxy())) && T <= doc.seen[doc.seen.length - 1].t + 0.05) { const s = between(doc.seen, T); b = { x: s.x, y: s.y, w: doc.box.w * s.s, h: doc.box.h * s.s }; }
-  if (b && shown(T)) target(b, w, h, armed);
+  if (b && shown(T)) target(b, w, h, armed, armed ? k : 1);
   if (hovered && hovered !== doc && outlines.get(hovered) && !tool && !hold && still) { const o = outlines.get(hovered); octx.save(); octx.setLineDash([5, 4]); outline(o); octx.restore(); }
   if (finding) for (const q of finding.boxes) target(q, w, h, false);
-  if (pen && (tool || aiming())) ghost(w, h);
+  if (pen && (tool || aiming() || open4pick())) ghost(w, h);
+  placeWhat(w, h);
   let off = null;
   if (!box && still && phase === 'idle' && !tool && doc.kind !== 'none' && !placeless()) {
     const p = textAt(T), z = doc.grow ? p.s : 1; off = boxy() ? { x: p.x * w, y: p.y * h, w: doc.box.w * w * z, h: doc.box.h * h * z, rot: doc.rot } : { x: p.x * w, y: p.y * h, w: 0.24 * w, h: 0.12 * h, rot: doc.rot };
@@ -373,24 +463,82 @@ function penBox() { // a drag gives its own size, a click gives the usual one
   const w = Math.abs(pen.x1 - pen.x0), h = Math.abs(pen.y1 - pen.y0), big = tool !== 'text' && tool !== 'image' && pen.down && w * over.clientWidth > 14 && h * over.clientHeight > 14;
   return big ? { x: (pen.x0 + pen.x1) / 2, y: (pen.y0 + pen.y1) / 2, w, h } : { x: pen.x1, y: pen.y1, ...plainBox() };
 }
+// A dotted line from the object to what it's about to follow.
+function tie(b, w, h, k) {
+  const x = b.x * w, y = b.y * h, edge = (o, tx, ty, gap) => { const q = into(o, tx, ty), r = Math.max(Math.abs(q.x) / (o.w / 2 + gap), Math.abs(q.y) / (o.h / 2 + gap), 1e-6); return r <= 1 ? null : from(o, q.x / r, q.y / r); };
+  const a = edge(box, x, y, 6), f = edge({ x, y, w: b.w * w, h: b.h * h, rot: frameRot() }, box.x, box.y, 5); if (!a || !f || Math.hypot(a.x - f.x, a.y - f.y) < 10 || (f.x - a.x) * (x - box.x) + (f.y - a.y) * (y - box.y) < 0) return;
+  octx.save(); octx.globalAlpha = k; octx.lineCap = 'round'; octx.setLineDash([0.1, 7]); octx.beginPath(); octx.moveTo(a.x, a.y); octx.lineTo(f.x, f.y); octx.lineWidth = 5; octx.strokeStyle = '#17191e90'; octx.stroke(); octx.lineWidth = 3.4; octx.strokeStyle = '#ff7d1f'; octx.stroke(); octx.restore();
+}
 function ghost(w, h) { // what you'd get if you clicked here
   const b = penBox();
   if (tool === 'text' || tool === 'image') { const d = { ...fresh(tool, dur), alpha: 0.75, pic: toolPic, fill: '#ff3b30' }; (tool === 'text' ? drawText : drawPic)(octx, w, h, { x: b.x, y: b.y, s: 1 }, d); }
-  else target(b, w, h, false);
+  else target({ ...b, new: true }, w, h, false);
 }
-// The little toolbar follows the selected object, clear of its handles.
+// Picked something: choose what goes on it. The choices sit beside the frame, inside the picture.
+function placeWhat(w, h) {
+  const el = $('what'); el.hidden = !picking || !!hold || !video.paused || !armedBox(); if (el.hidden) return;
+  const dock = innerWidth < 900 && h < 420; el.classList.toggle('dock', dock); el.classList.toggle('slim', w < 372 && !dock);
+  if (dock) { const r = $('rail').getBoundingClientRect(); el.style.width = r.width + 'px'; el.style.minHeight = $('coach').getBoundingClientRect().bottom - r.top + 4 + 'px'; el.style.translate = `${Math.round(r.left)}px ${Math.round(r.top)}px`; el.style.setProperty('--ox', '50%'); el.style.setProperty('--oy', '0'); return; } // a small picture has no room for them, so they cover the tool row
+  el.style.width = el.style.minHeight = '';
+  const b = frameBox(), a = around({ x: b.x * w, y: b.y * h, w: b.w * w, h: b.h * h, rot: frameRot() }), tw = el.offsetWidth, th = el.offsetHeight, m = 6, dots = [frameSpot(w, h), frameSpin(w, h)], X = x => clamp(x, m, Math.max(m, w - tw - m)), Y = y => clamp(y, m, Math.max(m, h - th - m)); let best = null;
+  for (const [x, y] of [[a.x - tw / 2, a.y + a.h / 2 + 20], [a.x - tw / 2, a.y - a.h / 2 - th - 20], [a.x + a.w / 2 + 24, a.y - th / 2], [a.x - a.w / 2 - tw - 24, a.y - th / 2], [a.x - tw / 2, a.y + a.h / 2 + 52], [a.x - tw / 2, a.y - a.h / 2 - th - 52], [m, m], [w, m], [m, h], [w, h]]) {
+    const l = X(x), t = Y(y), ox = Math.max(0, Math.min(l + tw, a.x + a.w / 2) - Math.max(l, a.x - a.w / 2)), oy = Math.max(0, Math.min(t + th, a.y + a.h / 2) - Math.max(t, a.y - a.h / 2));
+    let n = ox * oy / Math.max(1, a.w * a.h) * 6 + Math.hypot(l + tw / 2 - a.x, t + th / 2 - a.y) / 3000; for (const q of dots) if (q.x > l - 14 && q.x < l + tw + 14 && q.y > t - 14 && q.y < t + th + 14) n += 4;
+    if (!best || n < best.n - 1e-9) best = { n, l, t };
+  }
+  const f = $('fit'), up = best.t + th / 2 < a.y; el.style.setProperty('--ox', clamp(a.x - best.l, 0, tw) + 'px'); el.style.setProperty('--oy', up ? '100%' : '0'); el.style.translate = `${Math.round(f.offsetLeft + best.l)}px ${Math.round(f.offsetTop + best.t)}px`;
+}
+function whereUi() { for (const b of $('where').children) b.setAttribute('aria-pressed', b.dataset.v === where); }
+// Beside the thing, on whichever side has room.
+function nearSpot(b, kind) {
+  const W1 = over.clientWidth, H1 = over.clientHeight, o = around({ x: b.x * W1, y: b.y * H1, w: b.w * W1, h: b.h * H1, rot: b.rot }), sw = (kind === 'text' ? 0.3 : 0.26 * H / W) * W1, sh = (kind === 'text' ? 0.13 : 0.26) * H1, gap = 16;
+  const at = [[o.x, o.y - o.h / 2 - gap - sh / 2], [o.x + o.w / 2 + gap + sw / 2, o.y], [o.x - o.w / 2 - gap - sw / 2, o.y], [o.x, o.y + o.h / 2 + gap + sh / 2]].map(([x, y]) => ({ x, y, out: Math.max(0, sw / 2 - x) + Math.max(0, x + sw / 2 - W1) + 2 * Math.max(0, sh / 2 - y) + 2 * Math.max(0, y + sh / 2 - H1) }));
+  const c = at.reduce((m, q) => (q.out < m.out - 24 ? q : m)); return { x: clamp(c.x, Math.min(sw / 2, W1 / 2), Math.max(W1 - sw / 2, W1 / 2)) / W1, y: clamp(c.y, sh / 2, H1 - sh / 2) / H1 };
+}
+function putOn(kind, pic) {
+  const b = { ...doc.box }; if (!picking) return; picking = false; waiting = null; toolPic = pic || '';
+  const lab = kind === 'text' || kind === 'image'; place(kind, lab && where === 'near' ? { ...b, ...nearSpot(b, kind) } : b);
+  if (label(doc)) { Object.assign(doc.box, b); doc.aim = true; } else if (cover(doc)) doc.rot = b.rot || 0; else doc.box.rot = 0;
+  touched(); learn(); ui();
+}
+// The toolbar stays inside the picture too, wherever it covers the least: handles first, then the object.
 function placeTools(o, on, w, h) {
-  const el = $('tools'); el.hidden = !on || !o; document.body.classList.toggle('near', !el.hidden); if (el.hidden) return;
-  const go = coach.acts?.find(a => a.go) || coach.acts?.[0], b = $('goTool'); b.hidden = !go; if (go && b.textContent !== go.t) b.textContent = go.t;
-  const f = $('fit'), sw = $('stage').clientWidth, sh = $('stage').clientHeight, a = around(o), tw = el.offsetWidth, th = el.offsetHeight, x = f.offsetLeft + a.x, top = f.offsetTop + a.y - a.h / 2, bot = top + a.h;
-  const q = box && doc.kind !== 'zoom' ? spinSpot(box, w, h) : null, fb = armedBox() && !boxy() ? frameBox() : null, lx = clamp(x - tw / 2, 6, sw - tw - 6);
-  const bad = y => { if (y < 6 || y + th > sh - 6) return 9; let n = 0; if (q && Math.abs(f.offsetLeft + q.x - lx - tw / 2) < tw / 2 + 14 && Math.abs(f.offsetTop + q.y - y - th / 2) < th / 2 + 14) n += 3; if (fb && Math.abs(f.offsetLeft + fb.x * w - lx - tw / 2) < tw / 2 + fb.w * w / 2 && Math.abs(f.offsetTop + fb.y * h - y - th / 2) < th / 2 + fb.h * h / 2) n += 2; return n; };
-  const ys = [bot + 16, top - th - 16, bot + 52, top - th - 52, 8, sh - th - 8], y = ys.reduce((m, y) => (bad(y) < bad(m) ? y : m));
-  el.style.transform = `translate(${Math.round(lx)}px,${Math.round(clamp(y, 6, sh - th - 6))}px)`;
+  const el = $('tools'), go = coach.acts?.find(a => a.go) || coach.acts?.[0], b = $('goTool'); el.hidden = !on || !o;
+  if (el.hidden) return document.body.classList.remove('near');
+  const ask = aiming(); $('tip').hidden = $('under').hidden = !ask; $('dupe').hidden = ask; el.classList.toggle('asking', ask);
+  if (go && b.textContent !== go.t) b.textContent = go.t;
+  b.hidden = !go; let slim = go && el.offsetWidth > w - 12; if (slim && ask) { $('tip').hidden = true; slim = el.offsetWidth > w - 12; } b.hidden = !go || slim; document.body.classList.toggle('near', !b.hidden); // a narrow picture gets just the icons; the main button stays below
+  const f = $('fit'), a = around(o), tw = el.offsetWidth, th = el.offsetHeight, m = 6, dots = [], fb = armedBox() && !boxy() ? frameBox() : null;
+  if (box) { if (doc.kind !== 'zoom') dots.push(spinSpot(box, w, h)); if (!(armedBox() && boxy())) dots.push(cornerSpot(box, w, h)); }
+  if (armedBox()) dots.push(frameSpot(w, h)); if (frameTurnable()) dots.push(frameSpin(w, h));
+  const X = x => clamp(x, m, Math.max(m, w - tw - m)), Y = y => clamp(y, m, Math.max(m, h - th - m)), overlap = (x, y, r) => Math.max(0, Math.min(x + tw, r.x + r.w / 2) - Math.max(x, r.x - r.w / 2)) * Math.max(0, Math.min(y + th, r.y + r.h / 2) - Math.max(y, r.y - r.h / 2)) / (tw * th);
+  const top = a.y - a.h / 2, bot = a.y + a.h / 2, mid = a.x - tw / 2; let best = null;
+  for (const y of [bot + 16, top - th - 16, bot + 52, top - th - 52, m, h - th - m]) for (const x of [mid, a.x + a.w / 2 + 24, a.x - a.w / 2 - tw - 24, m, w - tw - m]) {
+    const l = X(x), t = Y(y), far = Math.hypot(l + tw / 2 - a.x, t + th / 2 - a.y) / 4000;
+    let n = far + overlap(l, t, a) + (fb ? overlap(l, t, { x: fb.x * w, y: fb.y * h, w: fb.w * w, h: fb.h * h }) * 2 : 0);
+    for (const q of dots) if (q.x > l - 15 && q.x < l + tw + 15 && q.y > t - 15 && q.y < t + th + 15) n += 5;
+    if (!best || n < best.n - 1e-9) best = { n, l, t };
+  }
+  el.style.translate = `${Math.round(f.offsetLeft + best.l)}px ${Math.round(f.offsetTop + best.t)}px`;
 }
-function outline(o) {
-  const x = o.x - o.w / 2 - 4, y = o.y - o.h / 2 - 4, w = o.w + 8, h = o.h + 8;
-  octx.save(); turn(octx, o.x, o.y, o.rot);
+// Handles never leave the picture. The corner one uses whichever corner is in view, or slides along the edge if none is.
+const RIM = 13, inView = (q, w, h) => q.x >= RIM && q.x <= w - RIM && q.y >= RIM && q.y <= h - RIM;
+function cornerSpot(o, w, h, gap = 4) {
+  const c = [[1, 1], [-1, 1], [1, -1], [-1, -1]].map(([i, j]) => from(o, i * (o.w / 2 + gap), j * (o.h / 2 + gap)));
+  return c.find(q => inView(q, w, h)) || { x: clamp(c[0].x, RIM, w - RIM), y: clamp(c[0].y, RIM, h - RIM) };
+}
+const frameSpot = (w, h) => { const b = frameBox(); return cornerSpot({ x: b.x * w, y: b.y * h, w: b.w * w, h: b.h * h, rot: frameRot() }, w, h, 0); };
+// Where the orange turning handle goes, for objects whose tracking frame is separate from them.
+const frameTurnable = () => armedBox() && !boxy();
+function frameSpin(w, h) {
+  const b = frameBox(), o = { x: b.x * w, y: b.y * h, w: b.w * w, h: b.h * h, rot: frameRot() }, keep = [frameSpot(w, h), ...(box ? [spinSpot(box, w, h), cornerSpot(box, w, h)] : [])];
+  const free = q => q.x > 16 && q.x < w - 16 && q.y > 16 && q.y < h - 16 && keep.every(k => Math.hypot(q.x - k.x, q.y - k.y) > 32), off = q => { if (!box) return true; const i = into(box, q.x, q.y); return Math.abs(i.x) > box.w / 2 + 12 || Math.abs(i.y) > box.h / 2 + 12; };
+  const c = [[0, -1], [0, 1], [-1, 0], [1, 0], [-1, -1], [1, -1], [-1, 1]].map(([i, j]) => from(o, i * (o.w / 2 + 28), j * (o.h / 2 + 28)));
+  return c.find(q => free(q) && off(q)) || c.find(free) || [[16, 16], [w - 16, 16], [16, h - 16], [w - 16, h - 16]].map(([x, y]) => ({ x, y })).find(free) || { x: 16, y: 16 };
+}
+function outline(o, k = 1) {
+  const far = 4 + (1 - k) * 14, x = o.x - o.w / 2 - far, y = o.y - o.h / 2 - far, w = o.w + far * 2, h = o.h + far * 2;
+  octx.save(); octx.globalAlpha *= k; turn(octx, o.x, o.y, o.rot);
   octx.lineWidth = 3.5; octx.strokeStyle = '#17191e80'; octx.strokeRect(x, y, w, h);
   octx.lineWidth = 1.5; octx.strokeStyle = '#fff'; octx.strokeRect(x, y, w, h);
   octx.restore();
@@ -398,30 +546,31 @@ function outline(o) {
 // The turning handle hangs below the object, or wherever there's room on the picture.
 function spinSpot(o, w, h) {
   const f = armedBox() && !boxy() ? frameBox() : null, clear = q => !f || Math.abs(q.x - f.x * w) > f.w * w / 2 + 14 || Math.abs(q.y - f.y * h) > f.h * h / 2 + 14; // keep off the tracking frame
-  const ok = q => q.x > 14 && q.x < w - 14 && q.y > 14 && q.y < h - 14 && clear(q), d = o.h / 2 + 30, e = o.w / 2 + 30;
-  return [from(o, 0, d), from(o, 0, -d), from(o, -e, 0), from(o, e, 0), from(o, 0, o.h / 2 - 16)].find(ok) || { x: clamp(o.x, 16, w - 16), y: clamp(o.y, 16, h - 16) };
+  const k = armedBox() ? frameSpot(w, h) : cornerSpot(o, w, h), apart = q => Math.hypot(q.x - k.x, q.y - k.y) > 34;
+  const ok = q => q.x > 16 && q.x < w - 16 && q.y > 16 && q.y < h - 16 && clear(q) && apart(q), d = o.h / 2 + 30, e = o.w / 2 + 30;
+  return [from(o, 0, d), from(o, 0, -d), from(o, -e, 0), from(o, e, 0), from(o, 0, o.h / 2 - 16)].find(ok) || [[0, 0], [-44, 0], [0, -44], [44, 0], [0, 44], [-44, -44]].map(([x, y]) => ({ x: clamp(o.x + x, 16, w - 16), y: clamp(o.y + y, 16, h - 16) })).find(apart) || { x: 16, y: 16 };
 }
-function spinner(o, w, h) {
-  const q = spinSpot(o, w, h), a = into(o, q.x, q.y), k = Math.min(1, (Math.abs(a.x) > Math.abs(a.y) ? o.w : o.h) / 2 / (Math.hypot(a.x, a.y) || 1)), e = from(o, a.x * k, a.y * k);
+function spinner(o, w, h, orange) {
+  const q = orange ? frameSpin(w, h) : spinSpot(o, w, h), me = hold?.what === (orange ? 'boxturn' : 'turn'), a = into(o, q.x, q.y), k = Math.min(1, (Math.abs(a.x) > Math.abs(a.y) ? o.w : o.h) / 2 / (Math.hypot(a.x, a.y) || 1)), e = from(o, a.x * k, a.y * k);
   octx.save();
-  octx.beginPath(); octx.moveTo(e.x, e.y); octx.lineTo(q.x, q.y); octx.lineWidth = 1.5; octx.strokeStyle = '#fff'; octx.stroke();
-  octx.beginPath(); octx.arc(q.x, q.y, 12, 0, 7); octx.fillStyle = hold?.what === 'turn' ? '#ff7d1f' : '#fff'; octx.fill(); octx.lineWidth = 2; octx.strokeStyle = '#10142b'; octx.stroke();
+  octx.beginPath(); octx.moveTo(e.x, e.y); octx.lineTo(q.x, q.y); octx.lineWidth = 1.5; octx.strokeStyle = orange ? '#ff7d1f' : '#fff'; octx.stroke();
+  octx.beginPath(); octx.arc(q.x, q.y, 12, 0, 7); octx.fillStyle = me || orange ? '#ff7d1f' : '#fff'; octx.fill(); octx.lineWidth = 2; octx.strokeStyle = '#10142b'; octx.stroke();
   octx.beginPath(); octx.arc(q.x, q.y, 5.5, -2.4, 2.2); octx.lineWidth = 1.8; octx.lineCap = 'round'; octx.stroke();
   octx.beginPath(); octx.moveTo(q.x - 7.6, q.y - 5.6); octx.lineTo(q.x - 3.4, q.y - 6.6); octx.lineTo(q.x - 3.6, q.y - 1.6); octx.closePath(); octx.fillStyle = '#10142b'; octx.fill();
-  if (hold?.what === 'turn') { octx.font = '600 14px Onest, system-ui, sans-serif'; octx.textAlign = 'center'; const t = Math.round(doc.rot) + '°', ty = q.y > 48 ? q.y - 24 : q.y + 32; octx.fillStyle = '#17191ee6'; octx.beginPath(); octx.roundRect(q.x - 26, ty - 15, 52, 22, 11); octx.fill(); octx.fillStyle = '#fff'; octx.fillText(t, q.x, ty + 1); }
+  if (me) { octx.font = '600 14px Onest, system-ui, sans-serif'; octx.textAlign = 'center'; const t = Math.round(orange ? doc.box.rot || 0 : doc.rot) + '°', ty = q.y > 48 ? q.y - 24 : q.y + 32, tx = clamp(q.x, 30, w - 30); octx.fillStyle = '#17191ee6'; octx.beginPath(); octx.roundRect(tx - 26, ty - 15, 52, 22, 11); octx.fill(); octx.fillStyle = '#fff'; octx.fillText(t, tx, ty + 1); }
   octx.restore();
 }
 function knob(x, y, c) { octx.beginPath(); octx.arc(x, y, 7, 0, 7); octx.fillStyle = c; octx.fill(); octx.lineWidth = 2; octx.strokeStyle = '#10142b'; octx.stroke(); }
-function target(b, w, h, active) {
-  octx.save(); if (boxy() && !tool) turn(octx, b.x * w, b.y * h, doc.rot);
-  const bw = b.w * w, bh = b.h * h, x = b.x * w - bw / 2, y = b.y * h - bh / 2, k = Math.min(bw, bh) * 0.28;
+function target(b, w, h, active, land = 1) {
+  octx.save(); if (!tool && !finding && !b.new) turn(octx, b.x * w, b.y * h, frameRot());
+  const far = (1 - land) * 22, bw = b.w * w + far * 2, bh = b.h * h + far * 2, x = b.x * w - bw / 2, y = b.y * h - bh / 2, k = Math.min(bw, bh) * 0.28; octx.globalAlpha *= land;
   const path = () => { octx.beginPath(); for (const [cx, cy, sx, sy] of [[x, y, 1, 1], [x + bw, y, -1, 1], [x, y + bh, 1, -1], [x + bw, y + bh, -1, -1]]) { octx.moveTo(cx + sx * k, cy); octx.lineTo(cx, cy); octx.lineTo(cx, cy + sy * k); } };
   if (active && !boxy()) { octx.fillStyle = '#ff7d1f2e'; octx.fillRect(x, y, bw, bh); }
   octx.lineCap = 'square';
   path(); octx.lineWidth = 5; octx.strokeStyle = '#17191e80'; octx.stroke();
   path(); octx.lineWidth = 3; octx.strokeStyle = '#ff7d1f'; octx.stroke();
-  if (active) knob(x + bw, y + bh, '#ff7d1f');
   octx.restore();
+  if (active) { if (frameTurnable()) spinner({ x: b.x * w, y: b.y * h, w: bw, h: bh, rot: frameRot() }, w, h, true); const c = frameSpot(w, h); knob(c.x, c.y, '#ff7d1f'); }
 }
 
 function trail(w, h) {
@@ -470,6 +619,7 @@ function tick(t) {
 if (hasFrames) { const f = (_, m) => { if (phase !== 'following') tick(m.mediaTime); video.requestVideoFrameCallback(f); }; video.requestVideoFrameCallback(f); }
 else { const f = () => { if (!video.paused) tick(video.currentTime); requestAnimationFrame(f); }; requestAnimationFrame(f); }
 function play() {
+  if (picking) pick(-1);
   if (phase !== 'idle' || !ready || writing) return;
   if (!video.paused) return video.pause();
   if (T >= Math.min(dur, proj.cut.b) - 1.5 / fps || T < proj.cut.a - 0.5 / fps) seek(proj.cut.a);
@@ -488,17 +638,21 @@ function hit(p) {
   if (tool) return 'pen';
   const armed = armedBox() && shown(T), b = frameBox(), near = (q, r = reach) => Math.hypot(p.px - q.x, p.py - q.y) < r;
   const inside = o => { if (!o) return false; const q = into(o, p.px, p.py); return Math.abs(q.x) < Math.max(18, o.w / 2 + 5) && Math.abs(q.y) < Math.max(18, o.h / 2 + 5); };
-  if (phase === 'idle' && box && doc.kind !== 'zoom' && near(spinSpot(box, w, h), 17)) return 'turn';
-  const f = { x: b.x * w, y: b.y * h, w: b.w * w, h: b.h * h, rot: boxy() ? doc.rot : 0 };
-  if (armed && near(from(f, f.w / 2, f.h / 2))) return 'boxsize';
+  const calm = phase === 'idle' || phase === 'armed';
+  if (calm && box && doc.kind !== 'zoom' && near(spinSpot(box, w, h), 17)) return 'turn';
+  const f = { x: b.x * w, y: b.y * h, w: b.w * w, h: b.h * h, rot: frameRot() };
+  if (armed && near(frameSpot(w, h))) return 'boxsize';
+  if (shown(T) && frameTurnable() && near(frameSpin(w, h), 17)) return 'boxturn';
   if (box && !(armed && boxy())) {
-    if (phase === 'idle' && near(from(box, box.w / 2 + 4, box.h / 2 + 4))) return 'size';
+    if (calm && near(cornerSpot(box, w, h))) return 'size';
     if (inside(box)) return 'item';
   }
   if (armed && inside(f)) return 'box';
   if (aiming()) return 'pen';
+  if (picking) return null; // clicking anywhere else lets go of it
   if (phase === 'idle') for (const [d, o] of [...outlines].reverse()) if (d !== doc && inside(o)) return d; // another object: select it
-  if (phase === 'idle' && doc.kind === 'none' && proj.shape.r && !proj.shape.on) return 'pan';
+  if (phase === 'idle' && doc.kind === 'none' && sizing && proj.shape.r && !proj.shape.on) return 'pan';
+  if (open4pick()) return 'pen';
   return null;
 }
 function moveText(x, y, key) { // x, y = where the object's middle should be right now
@@ -521,8 +675,8 @@ function follower() { if (boxy() && !doc.pts.length) { doc.x = doc.box.x; doc.y 
 over.addEventListener('pointerdown', e => {
   if (e.button || !ready || hold) return; // one finger at a time
   const p = at(e); let what = hit(p);
-  over.focus({ preventScroll: true });
-  if (!what) { if (phase === 'idle' && doc.kind !== 'none') { pick(-1); ui(); } return; } // a click on nothing deselects
+  over.focus({ preventScroll: true, focusVisible: false });
+  if (!what) { if (phase === 'idle' && (doc.kind !== 'none' || picking)) { pick(-1); ui(); } return; } // a click on nothing deselects
   if (typeof what === 'object') { video.pause(); pick(proj.items.indexOf(what)); ui(); what = hit(p); if (what !== 'item' && what !== 'box') return; }
   e.preventDefault(); over.setPointerCapture(e.pointerId);
   if (what === 'pen') { video.pause(); pen = { x0: p.x, y0: p.y, x1: p.x, y1: p.y, down: true }; hold = { what, id: e.pointerId }; return draw(); }
@@ -530,8 +684,10 @@ over.addEventListener('pointerdown', e => {
   const cur = textAt(T);
   hold = { what, id: e.pointerId, dx: cur.x - p.x, dy: cur.y - p.y, moved: false, x: p.px, y: p.py };
   if (what === 'box') { hold.dx = doc.box.x - p.x; hold.dy = doc.box.y - p.y; }
+  if (what === 'boxturn') { const w = over.clientWidth, h = over.clientHeight; hold.rot = doc.box.rot || 0; hold.a = Math.atan2(p.py - doc.box.y * h, p.px - doc.box.x * w); }
   if (what === 'turn') { hold.rot = doc.rot; hold.a = Math.atan2(p.py - box.y, p.px - box.x); }
-  if (what === 'size') { hold.size = doc.size; hold.d = Math.hypot(p.px - box.x, p.py - box.y); }
+  if (what === 'size') { hold.size = doc.size; hold.d = Math.hypot(p.px - box.x, p.py - box.y); hold.more = Math.max(0, 40 - hold.d); }
+  if (what === 'boxsize' || (what === 'size' && boxy())) { const c = what === 'size' ? cur : doc.box, z = what === 'size' ? (doc.grow ? cur.s : 1) : zoom(), w = over.clientWidth, h = over.clientHeight, q = into({ x: c.x * w, y: c.y * h, rot: what === 'size' ? doc.rot : frameRot() }, p.px, p.py); hold.ox = doc.box.w * w * z / 2 - Math.abs(q.x); hold.oy = doc.box.h * h * z / 2 - Math.abs(q.y); }
   if (phase === 'armed' && what === 'item') { finger = { x: cur.x, y: cur.y }; startRecording(); }
   else video.pause();
   draw();
@@ -542,21 +698,23 @@ over.addEventListener('pointermove', e => {
   if (hold?.what === 'pen') { pen.x1 = clamp(p.x, 0, 1); pen.y1 = clamp(p.y, 0, 1); return draw(); }
   if (!hold) {
     const h = ready && hit(p), was = hovered; hovered = h && typeof h === 'object' ? h : null;
-    if (h === 'pen' && e.pointerType !== 'touch') { pen = { x0: p.x, y0: p.y, x1: p.x, y1: p.y }; draw(); } else if (pen || was !== hovered) { pen = null; draw(); }
-    over.style.cursor = !h ? '' : h === 'pen' ? 'crosshair' : typeof h === 'object' ? 'pointer' : h === 'turn' || h === 'pan' ? 'grab' : h.endsWith('size') ? 'nwse-resize' : phase === 'armed' ? 'grab' : 'move'; return;
+    if (h === 'pen' && e.pointerType !== 'touch' && (video.paused || !open4pick())) { pen = { x0: p.x, y0: p.y, x1: p.x, y1: p.y }; draw(); } else if (pen || was !== hovered) { pen = null; draw(); }
+    over.style.cursor = !h ? '' : h === 'pen' ? 'crosshair' : typeof h === 'object' ? 'pointer' : h === 'turn' || h === 'boxturn' || h === 'pan' ? 'grab' : h.endsWith('size') ? 'nwse-resize' : phase === 'armed' ? 'grab' : 'move'; return;
   }
   if (phase === 'recording') { finger = { x: p.x + hold.dx, y: p.y + hold.dy }; return; }
-  if (phase === 'armed') return;
+  if (phase === 'armed' && hold.what === 'item') return;
   if (!hold.moved) { if (Math.hypot(p.px - hold.x, p.py - hold.y) < 3) return; hold.moved = true; lastKey = ''; commit(); }
   const b = doc.box, w = over.clientWidth, h = over.clientHeight;
   if (hold.what === 'pan') { proj.shape.x = clamp(p.x + hold.dx, 0, 1); proj.shape.y = clamp(p.y + hold.dy, 0, 1); }
   if (hold.what === 'item') moveText(p.x + hold.dx, p.y + hold.dy);
   if (hold.what === 'box') { b.x = clamp(p.x + hold.dx, 0, 1); b.y = clamp(p.y + hold.dy, 0, 1); follower(); }
-  const resize = (cx, cy, z) => { const q = into({ x: cx * w, y: cy * h, rot: doc.rot }, p.px, p.py); b.w = clamp(Math.abs(q.x) * 2 / w / z, 16 / w, 1.2); b.h = clamp(Math.abs(q.y) * 2 / h / z, 16 / h, 1.2); };
-  if (hold.what === 'turn') { let a = hold.rot + (Math.atan2(p.py - box.y, p.px - box.x) - hold.a) * 180 / Math.PI; a = ((a + 180) % 360 + 360) % 360 - 180; const k = Math.round(a / 45) * 45; doc.rot = Math.abs(a - k) < 4 ? (k === -180 ? 180 : k) : Math.round(a); showTurn(); }
-  if (hold.what === 'boxsize') { if (boxy()) resize(b.x, b.y, zoom()); else { const z = zoom(); b.w = clamp(Math.abs(p.x - b.x) * 2 / z, 16 / w, 1.2); b.h = clamp(Math.abs(p.y - b.y) * 2 / z, 16 / h, 1.2); } }
+  const resize = (cx, cy, z, rot = doc.rot) => { const q = into({ x: cx * w, y: cy * h, rot }, p.px, p.py); b.w = clamp((Math.abs(q.x) + hold.ox) * 2 / w / z, 16 / w, 1.2); b.h = clamp((Math.abs(q.y) + hold.oy) * 2 / h / z, 16 / h, 1.2); };
+  const spun = (cx, cy) => { let a = hold.rot + (Math.atan2(p.py - cy, p.px - cx) - hold.a) * 180 / Math.PI; a = ((a + 180) % 360 + 360) % 360 - 180; const k = Math.round(a / 45) * 45; return Math.abs(a - k) < 4 ? (k === -180 ? 180 : k) : Math.round(a); };
+  if (hold.what === 'turn') { doc.rot = spun(box.x, box.y); showTurn(); }
+  if (hold.what === 'boxturn') b.rot = spun(b.x * w, b.y * h);
+  if (hold.what === 'boxsize') resize(b.x, b.y, zoom(), frameRot());
   if (hold.what === 'size' && boxy()) { const q = textAt(T); resize(q.x, q.y, doc.grow ? q.s : 1); }
-  if (hold.what === 'size' && !boxy()) { doc.size = clamp(hold.size * Math.hypot(p.px - box.x, p.py - box.y) / hold.d, 0.015, doc.kind === 'image' ? 1.5 : 0.8); showSize(); }
+  if (hold.what === 'size' && !boxy()) { doc.size = clamp(hold.size * (Math.hypot(p.px - box.x, p.py - box.y) + hold.more) / (hold.d + hold.more), 0.015, doc.kind === 'image' ? 1.5 : 0.8); showSize(); }
   touched(); draw(); if (doc.mode === 'points') marks();
 });
 over.addEventListener('pointerleave', () => { if (!hold && (pen || hovered)) { pen = hovered = null; draw(); } });
@@ -566,7 +724,8 @@ function letGo(e) {
     hold = null; if (!pen || e?.type === 'pointercancel') { pen = null; return draw(); }
     const b = penBox();
     if (tool) return place(tool, b);
-    commit(); pen = null; Object.assign(doc.box, b); doc.aim = true; touched(); return ui();
+    if (open4pick()) { pen = null; picking = true; Object.assign(doc.box, b, { rot: 0 }); return ui(); }
+    commit(); pen = null; Object.assign(doc.box, b, { rot: 0 }); doc.aim = true; touched(); return ui();
   }
   hold = null; if (phase === 'recording') stopRecording(); ui(); }
 over.addEventListener('pointerup', letGo); over.addEventListener('pointercancel', letGo);
@@ -634,7 +793,7 @@ async function follow(more) { // more = 'fwd' or 'back' when a bar was stretched
   if (phase !== 'idle') return;
   more = typeof more === 'string' ? more : '';
   if (more) { const s = doc.seen[more === 'back' ? 0 : doc.seen.length - 1], p = textAt(s.t); doc.box.x = boxy() ? p.x : s.x; doc.box.y = boxy() ? p.y : s.y; T = s.t; }
-  video.pause(); if (!lit(T, doc)) seek(doc.from);
+  video.pause(); syncPart(); if (!lit(T, doc)) seek(doc.from);
   const onward = !!more || fixing || doc.lost != null, before = snap(), start = T, me = (job = { stop: false }), id = loadId;
   const text = textAt(start), b = frameBox(), dx = text.x - b.x, dy = text.y - b.y;
   if (onward && doc.seen.length) { // when picking it up again, keep the text sitting where it sat before
@@ -660,7 +819,7 @@ async function follow(more) { // more = 'fwd' or 'back' when a bar was stretched
       if (me.stop) return null;
       let r = null;
       if (!tr) {
-        tr = new Tracker(f.img, { x: b.x * W * k, y: b.y * H * k, w: b.w * W * k, h: b.h * H * k, a: boxy() ? rad(doc.rot) : 0 });
+        tr = new Tracker(f.img, { x: b.x * W * k, y: b.y * H * k, w: b.w * W * k, h: b.h * H * k, a: rad(frameRot()) });
         if (tr.detail < 5) { plain = true; return null; }
         r = { x: tr.x, y: tr.y, s: 1, ok: true };
         if (seen.length) { last = f.t; continue; }
@@ -723,10 +882,11 @@ function guide() {
   if (finding) return [`Looking for faces… ${finding.found ? finding.found + ' so far.' : ''}`, [B('Stop', () => { job.stop = true; })]];
   if (doc.kind === 'none' && sizing) return [proj.shape.r ? (proj.shape.on ? 'The frame follows your object. Press play to see it.' : 'Drag the video to choose what stays in the frame.') : 'Pick a shape for the finished video.', [B('Done', () => { sizing = false; ui(); }, 1)]];
   if (writing) return [writing.say, [B('Stop', () => { writing.stop = true; })]];
-  if (doc.kind === 'none') return [proj.items.length ? 'Click an object to change it, or pick a tool to add another.' : 'What do you want to add?', proj.items.length ? [] : [B('Text', () => choose('text')), B('Picture', () => choose('image')), B('Hide faces', coverFaces), B('Captions', () => addNow('captions'))]];
+  if (picking) return ['Fit the frame around it, then choose what goes on it.', [B('Cancel', () => { pick(-1); ui(); })]];
+  if (doc.kind === 'none') return [proj.items.length ? 'Click anything in the video to put something on it.' : 'Click anything in the video to hide it, label it or follow it.', proj.items.length ? [] : [B('Hide faces', coverFaces), B('Captions', () => addNow('captions'))]];
   if (phase === 'following') return ['Tracking it through the video…', [B('Stop', () => { job.stop = true; })]];
   if (phase === 'recording') return ['Keep moving. Let go to pause.', []];
-  if (phase === 'armed') return [T > doc.from + 0.1 && n > 1 ? `Paused at ${clock(T)}. Hold the ${noun()} to carry on from here.` : `Press and hold the ${noun()}, then move it. The video plays while you hold.`, [B('Done', () => { phase = 'idle'; ui(); }, 1)]];
+  if (phase === 'armed') return [T > doc.from + 0.1 && n > 1 ? `Paused. Turn, resize or restyle the ${noun()} if you like, then hold it to carry on.` : `Press and hold the ${noun()}, then move it. The video plays while you hold.`, [B('Done', () => { phase = 'idle'; ui(); }, 1)]];
   if (doc.kind === 'captions') return [doc.lines.length ? 'Fix any words in the list. Play to check the timing.' : 'Caption the speech, or type your own.', doc.lines.length || !SPEECH ? [B('Add a line here', addLine, !doc.lines.length)] : [B('Write them', writeCaptions, 1), B('Add a line', addLine)]];
   if (doc.kind === 'sound') return [T >= doc.from && T <= doc.to ? `The sound is ${doc.how === 'mute' ? 'off' : 'bleeped'} here. Play to hear it.` : 'Move to a moment, then set where it starts and ends.', [B('Add another', () => addNow('sound'))]];
   if (!lit(T, doc)) return [`It's off here. ${T < doc.from ? 'It starts at ' + clock(doc.from) : 'It ended at ' + clock(doc.to)}.`, [B('Turn on here', () => (T < doc.from ? setStart(T) : setEnd(T >= dur - 2 / fps ? dur : T)), 1)]];
@@ -736,12 +896,12 @@ function guide() {
     if (doc.still && !doc.seen.length) return [`This ${noun()} stays still. Drag it anywhere.`, [B('Make it track something', () => { commit(); doc.still = false; touched(); ui(); })]];
     if (doc.lost != null) return [doc.halt ? `Stopped at ${clock(doc.lost)}. Carry on from here, or end it.` : `Lost it at ${clock(doc.lost)}. Move the ${it} back onto it, then keep tracking.`, [B('Keep tracking', follow, 1), B('End it here', () => { commit(); doc.to = Math.max(doc.from + 0.1, doc.lost); doc.lost = null; touched(); ui(); })]];
     if (fixing) return [`Move the ${it} to the right spot. Tracking restarts from this moment.`, [B('Track from here', follow, 1), B('Cancel', () => { fixing = false; ui(); })]];
-    if (aiming()) return [`Now click what the ${noun()} should stick to, or drag a box around it.`, [stay]];
-    if (!doc.seen.length) return [boxy() ? `Drag to adjust it, then track it${doc.to < dur - 0.05 ? ' to ' + clock(doc.to) : ''}.` : `Drag the ${noun()} or the orange frame to adjust, then track it.`, [B('Track it', follow, 1), ...(doc.kind === 'zoom' ? [B('Keep it still', () => { pick(-1); ui(); })] : boxy() ? [] : [stay])]];
-    return ['Tracked. Play to check it, or track something else.', [B(boxy() ? 'Track another' : 'Add another', () => choose(doc.invert ? 'focus' : doc.kind), 1), B('Fix from here', () => { video.pause(); const s = boxy() ? textAt(T) : between(doc.seen, T); doc.box.x = s.x; doc.box.y = s.y; fixing = true; ui(); })]];
+    if (aiming()) return [`What should the ${noun()} follow? Click it in the video.`, [stay]];
+    if (!doc.seen.length) return [boxy() ? `Drag to adjust it, then track it${doc.to < dur - 0.05 ? ' to ' + clock(doc.to) : ''}.` : `Drag the ${noun()} anywhere around it, fit the orange frame, then track it.`, [B('Track it', follow, 1), ...(doc.kind === 'zoom' ? [B('Keep it still', () => { pick(-1); ui(); })] : boxy() ? [] : [stay])]];
+    return ['Tracked. To change its look partway, pause there and adjust it.', [B(boxy() ? 'Track another' : 'Add another', () => choose(doc.invert ? 'focus' : doc.kind), 1), B('Fix from here', () => { video.pause(); const s = boxy() ? textAt(T) : between(doc.seen, T); doc.box.x = s.x; doc.box.y = s.y; fixing = true; ui(); })]];
   }
   if (doc.mode === 'drag') return n > 1
-    ? ['Recorded. Play to check it. To redo a part, move to where it starts.', [B('Record from here', arm, 1), B('Add another', () => choose(doc.kind))]]
+    ? ['Recorded. To change its look partway, pause there and adjust it.', [B('Record from here', arm, 1), B('Add another', () => choose(doc.kind))]]
     : [`Drag the ${noun()} to where it should start, then press Record.`, [B('Record', arm, 1)]];
   const i = near(), go = d => { const p = d > 0 ? doc.pts.find(p => p.t > T + 0.6 / fps) : doc.pts.findLast(p => p.t < T - 0.6 / fps); if (p) seek(p.t + 0.0005); ui(); };
   if (!n) return [`Drag the ${noun()} to where it should be at this moment.`, [B('Set a point here', () => { const p = textAt(T); moveText(p.x, p.y, 'pt' + T); ui(); }, 1)]];
@@ -750,12 +910,13 @@ function guide() {
     [...nav, i >= 0 ? B('Delete point', () => { commit(); const p = doc.pts.splice(i, 1)[0]; if (!doc.pts.length) { doc.x = p.x; doc.y = p.y; } touched(); ui(); }) : B('Set a point here', () => { const p = textAt(T); moveText(p.x, p.y, 'pt' + T); ui(); }, 1)]];
 }
 let lastGuide = '';
+const stir = (el, frames, ms, easing = 'cubic-bezier(.2,.8,.2,1)') => { if (!less.matches) el.animate(frames, { duration: ms, easing }); };
 function coach() {
   const [say, acts] = guide(), sig = say + acts.map(a => a.t) + (doc.kind === 'none' || tool ? '' : title(doc) + doc.kind);
   coachBar();
   coach.acts = acts; coach.say = say;
   if (sig === lastGuide) return;
-  lastGuide = sig; $('say').textContent = say;
+  lastGuide = sig; if ($('say').textContent !== say) { $('say').textContent = say; stir($('say'), [{ opacity: 0, translate: '0 5px' }, {}], 280); }
   const who = $('who'); who.hidden = doc.kind === 'none' || !!tool; if (!who.hidden) { who.className = tone(doc); who.querySelector('use').setAttribute('href', '#i-' + (doc.invert ? 'focus' : doc.kind)); who.querySelector('span').textContent = title(doc); }
   const had = $('acts').contains(document.activeElement);
   $('acts').replaceChildren(...acts.map((a, i) => { const b = document.createElement('button'); b.className = 'btn ' + (a.go ? 'go' : 'plain'); b.textContent = a.t; b.onclick = () => coach.acts[i]?.f(); return b; }));
@@ -763,9 +924,10 @@ function coach() {
 }
 function coachBar() { $('bar').hidden = phase !== 'following'; $('bar').firstChild.style.width = progress * 100 + '%'; }
 let toastTimer;
-function toast(msg, undo) {
+function toast(msg, undo, act) {
   $('toast').textContent = msg; $('toast').hidden = false;
   if (undo) { const b = document.createElement('button'); b.textContent = 'Undo'; b.onclick = () => { $('toast').hidden = true; travel(past, future); }; $('toast').append(b); }
+  if (act) { const b = document.createElement('button'); b.textContent = act[0]; b.onclick = () => { $('toast').hidden = true; act[1](); }; $('toast').append(b); }
   clearTimeout(toastTimer); toastTimer = setTimeout(() => ($('toast').hidden = true), 6000); }
 
 /* ---------- Timeline ---------- */
@@ -790,11 +952,12 @@ let scrub = null, grab = 0, moveTo = 0, press = null;
 const slide = { e: null }, busyNow = () => phase === 'following' || phase === 'recording';
 $('tl').addEventListener('pointerdown', e => {
   if (!ready || e.button || scrub || busyNow() || writing || e.target.closest('.lbin,.here')) return;
-  const g = e.target.closest('.grip,.cutgrip'), l = e.target.closest('.lane'), bar = e.target.closest('.span'); video.pause();
-  $('tl').setPointerCapture(e.pointerId); grab = 0; press = { x: e.clientX, T, moved: false };
+  const g = e.target.closest('.grip,.cutgrip'), l = e.target.closest('.lane'), pt = e.target.closest('.on .pt'), bar = e.target.closest('.span'); video.pause();
+  $('tl').setPointerCapture(e.pointerId); grab = 0; press = { x: e.clientX, y: e.clientY, T, moved: false };
   if (phase === 'armed') phase = 'idle';
   if (l && bar && +l.dataset.i !== proj.sel) { pick(+l.dataset.i); ui(); press.chosen = true; }
   if (g) { scrub = g.dataset.e; if (g.isConnected) g.focus({ preventScroll: true }); }
+  else if (pt) { scrub = 'part'; press.part = +pt.dataset.p; pt.focus({ preventScroll: true }); }
   else if (l && bar) { scrub = 'bar'; press.from = doc.from; press.len = doc.to - doc.from; } // slide the whole bar, unless it already fills the video
   else if (e.target.closest('#head,#now')) { scrub = 'time'; const r = $('strip').getBoundingClientRect(); grab = r.left + (T / dur) * r.width - e.clientX; document.body.classList.add('held'); } // keep hold of the exact spot that was grabbed
   else { scrub = 'time'; goTo(e); }
@@ -804,6 +967,7 @@ function goTo(e) {
   let t = timeAt({ clientX: e.clientX + grab });
   if (!doc.dense) { const px = dur / $('strip').clientWidth, p = doc.pts.find(p => Math.abs(p.t - t) < 7 * px); if (p) t = p.t + 0.0005; } // snap to set points
   if (doc.kind !== 'none') { const near = 5 * dur / $('strip').clientWidth; if (doc.from > 0 && Math.abs(t - doc.from) < near) t = doc.from + 0.5 / fps; else if (doc.to < dur && Math.abs(t - doc.to) < near) t = doc.to - 0.5 / fps; } // and just inside the selected bar's ends
+  if (doc.parts) { const near = 5 * dur / $('strip').clientWidth, p = doc.parts.slice(1).find(p => Math.abs(p.t - t) < near); if (p) t = p.t; } // and to where a part starts
   seek(t);
 }
 // Edges click into place on the playhead, other bars and the ends of the video.
@@ -815,12 +979,17 @@ function snapTo(t, also = 0) {
 }
 function dragTo(e) {
   if (scrub === 'time') return goTo(e);
+  if (scrub === 'part') return movePart(press.part, snapTo(timeAt(e)));
   if (scrub !== 'bar') return trim(scrub, snapTo(timeAt(e)));
   if (press.len > dur - 0.05) return seek(clamp(press.T + (e.clientX - press.x) / $('strip').clientWidth * dur, 0, dur));
   doc.from = clamp(snapTo(press.from + (e.clientX - press.x) / $('strip').clientWidth * dur, press.len), 0, dur - press.len); doc.to = doc.from + press.len; touched(); lanes(); marks(); showTime(); draw();
 }
 $('tl').addEventListener('pointermove', e => {
   if (!scrub) return;
+  if (scrub === 'bar' && doc.parts && !press.moved) { // pulling a part up or down takes it off this bar
+    const pull = Math.abs(e.clientY - press.y) > 20; if (pull !== !!press.pull) { press.pull = pull; const i = partAt(timeAt({ clientX: press.x })); press.pullPart = i; $('lanes').querySelector('.on')?.classList.toggle('pulling', pull); if (pull) toast('Let go to give this part its own bar.'); else $('toast').hidden = true; }
+    if (pull) return;
+  }
   if (!press.moved) { if (Math.abs(e.clientX - press.x) < 4) return; press.moved = true; if (scrub !== 'time' && !(scrub === 'bar' && press.len > dur - 0.05)) { lastKey = ''; commit(); } }
   slide.e = { clientX: e.clientX };
   if (!moveTo) moveTo = requestAnimationFrame(() => { moveTo = 0; if (scrub) dragTo(slide.e); }); // once per screen refresh keeps it smooth
@@ -828,7 +997,9 @@ $('tl').addEventListener('pointermove', e => {
 for (const n of ['pointerup', 'pointercancel']) $('tl').addEventListener(n, e => {
   if (!scrub) return;
   if (moveTo) { cancelAnimationFrame(moveTo); moveTo = 0; dragTo(e); }
-  const was = scrub, moved = press.moved, chosen = press.chosen; scrub = null;
+  const was = scrub, moved = press.moved, chosen = press.chosen, pull = press.pull && e.type === 'pointerup' ? press.pullPart : -1, part = press.part; scrub = null; $('lanes').querySelector('.pulling')?.classList.remove('pulling');
+  if (pull >= 0) { press = null; ownTrack(pull); return; }
+  if (was === 'part' && !moved) seek(doc.parts[part].t);
   if (was === 'bar' && !moved && !chosen) goTo(e); // a plain click on the selected bar goes to that moment
   press = null; document.body.classList.remove('held'); $('tl').classList.remove('snapped'); ui();
   if (moved && ['from', 'to', 'bar'].includes(was)) catchUp();
@@ -850,7 +1021,7 @@ function setEnd(t) {
 }
 function split() {
   if (doc.kind === 'none' || doc.kind === 'captions' || busyNow() || T < doc.from + 0.1 || T > doc.to - 0.1) return toast(doc.kind === 'none' ? 'Select an object first, then split it.' : 'Move to a moment inside its bar to split it.');
-  commit(); video.pause(); const d = JSON.parse(JSON.stringify(doc)); d.id = Math.random().toString(36).slice(2, 9); d.n = nextNo(d); d.from = T; doc.to = T; if (doc.lost != null && doc.lost >= T) doc.lost = null;
+  commit(); video.pause(); const d = JSON.parse(JSON.stringify(doc)); d.id = Math.random().toString(36).slice(2, 9); d.n = nextNo(d); d.from = T; doc.to = T; if (doc.lost != null && doc.lost >= T) doc.lost = null; tidy(d); tidy(doc);
   proj.items.splice(proj.sel + 1, 0, d); pick(proj.sel + 1); touched(); ui(); toast('Split in two. Each part can be changed or deleted on its own.', true);
 }
 $('hereA').onclick = () => setStart(T); $('hereB').onclick = () => setEnd(T); $('split').onclick = split; $('goTool').onclick = () => (coach.acts.find(a => a.go) || coach.acts[0])?.f();
@@ -867,7 +1038,8 @@ function trim(id, t) {
   if (id === 'to' && doc.lost != null && t <= doc.lost + 0.05) doc.lost = null;
   if (id === 'from') doc.from = clamp(t, 0, doc.to - 0.1); else doc.to = clamp(t, doc.from + 0.1, dur); touched(); seek(doc[id]); lanes(); marks(); }
 $('lanes').addEventListener('keydown', e => {
-  const g = e.target.closest('.grip');
+  const g = e.target.closest('.grip'), pt = e.target.closest('.on .pt');
+  if (pt) { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key], i = +pt.dataset.p; if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); commit(); return dropPart(i); } if (!d) return; e.preventDefault(); e.stopPropagation(); commit('part'); return movePart(i, doc.parts[i].t + d * (e.shiftKey ? 1 : 1 / fps)); }
   if (g) { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (!d) return; e.preventDefault(); e.stopPropagation(); commit(g.dataset.e); trim(g.dataset.e, doc[g.dataset.e] + d * (e.shiftKey ? 1 : 1 / fps)); clearTimeout(catchUp.t); catchUp.t = setTimeout(catchUp, 700); }
 });
 $('lanes').addEventListener('click', e => {
@@ -876,19 +1048,30 @@ $('lanes').addEventListener('click', e => {
 });
 let laneKey = '';
 const tone = d => (label(d) || d.kind === 'captions' ? 'text' : d.kind === 'zoom' ? 'zoom' : d.kind === 'sound' ? 'sound' : '');
+// Parts show as shaded stretches with a divider between them. The one being edited is outlined.
+function drawCuts(el, d, on) {
+  const pc = t => (t / dur) * 100 + '%', parts = (d.parts || []).map((p, i) => ({ i, a: Math.max(d.from, partStart(d, i)), b: Math.min(d.to, partEnd(d, i)) })).filter(p => p.b > p.a + 0.01);
+  const key = parts.length + '|' + on; if (el.dataset.k !== key) { el.dataset.k = key; el.innerHTML = parts.map(p => `<b></b>`).join('') + parts.slice(1).map(p => `<i class="pt" ${on ? 'role="slider" tabindex="0"' : ''}></i>`).join(''); }
+  if (!parts.length) return;
+  const bs = el.querySelectorAll('b'), is = el.querySelectorAll('.pt');
+  parts.forEach((p, j) => { bs[j].className = (j % 2 ? 'alt' : '') + (on && p.i === d.part ? ' now' : ''); bs[j].style.left = pc(p.a); bs[j].style.width = pc(p.b - p.a); if (j) { const e = is[j - 1]; e.style.left = pc(p.a); e.dataset.p = p.i; e.setAttribute('aria-label', `Part ${j + 1} starts`); e.setAttribute('aria-valuemin', 0); e.setAttribute('aria-valuemax', dur.toFixed(1)); e.setAttribute('aria-valuenow', p.a.toFixed(1)); e.setAttribute('aria-valuetext', clock(p.a)); } });
+}
+function movePart(i, t) { const lo = Math.max(doc.from, partStart(doc, i - 1)) + 2 / fps, hi = Math.min(doc.to, partEnd(doc, i)) - 2 / fps; doc.parts[i].t = clamp(t, lo, Math.max(lo, hi)); touched(); seek(doc.parts[i].t); lanes(); }
 function lanes() { // one bar per object
   const key = proj.sel + proj.items.map(d => d.kind + d.invert).join();
   if (key !== laneKey) {
-    laneKey = key;
+    laneKey = key; const was = new Map([...$('lanes').querySelectorAll('.lane')].map(l => [l.dataset.id, [l.offsetTop, l.classList.contains('on')]]));
     const grip = (e, l) => `<div class="grip" data-e="${e}" role="slider" tabindex="0" aria-label="${l}"></div>`;
-    $('lanes').innerHTML = proj.items.map((d, i) => `<div class="lane ${tone(d)} ${d.kind === 'captions' ? 'caps' : ''} ${i === proj.sel ? 'on' : ''}" data-i="${i}"><div class="span"><button class="nm"><svg class="ic"><use href="#i-${d.invert ? 'focus' : d.kind}"/></svg><span></span><em></em></button><button class="lbin"><svg class="ic"><use href="#i-bin"/></svg></button>${i === proj.sel ? grip('from', 'Appears at') + grip('to', 'Disappears at') : ''}</div>${i === proj.sel ? '<div class="marks"></div>' : ''}</div>`).join('');
-    if (!proj.items.length) $('lanes').innerHTML = '<p>Everything you add gets its own bar here. The bar shows when it’s on.</p>';
+    $('lanes').innerHTML = proj.items.map((d, i) => `<div class="lane ${tone(d)} ${d.kind === 'captions' ? 'caps' : ''} ${i === proj.sel ? 'on' : ''}" data-i="${i}" data-id="${d.id}"><div class="span"><button class="nm"><svg class="ic"><use href="#i-${d.invert ? 'focus' : d.kind}"/></svg><span></span><em></em></button><button class="lbin"><svg class="ic"><use href="#i-bin"/></svg></button>${i === proj.sel ? grip('from', 'Appears at') + grip('to', 'Disappears at') : ''}</div><div class="cuts"></div>${i === proj.sel ? '<div class="marks"></div>' : ''}</div>`).join('');
+    if (!proj.items.length) $('lanes').innerHTML = '<p>Everything you add gets its own bar here.</p>';
+    for (const l of $('lanes').querySelectorAll('.lane')) { const o = was.get(l.dataset.id); if (!o) { if (was.size || proj.items.length === 1) stir(l, [{ opacity: 0, scale: '.96 .5' }, {}], 340); } else { if (o[0] !== l.offsetTop) stir(l, [{ translate: `0 ${o[0] - l.offsetTop}px` }, {}], 340); if (!o[1] && l.classList.contains('on')) stir(l, [{ filter: 'brightness(1.3)' }, {}], 420); } }
     const on = $('lanes').querySelector('.on'); if (on) $('lanes').scrollTop = Math.max(0, Math.min(on.offsetTop, Math.max($('lanes').scrollTop, on.offsetTop + on.offsetHeight - $('lanes').clientHeight)));
   }
   if (!proj.items.length) return;
   [...$('lanes').children].forEach((l, i) => {
     const d = proj.items[i], sp = l.firstElementChild; sp.style.left = (d.from / dur) * 100 + '%'; sp.style.width = ((d.to - d.from) / dur) * 100 + '%';
     sp.querySelector('span').textContent = title(d); sp.querySelector('em').textContent = status(d); sp.querySelector('.lbin').setAttribute('aria-label', 'Delete ' + title(d));
+    drawCuts(l.querySelector('.cuts'), d, i === proj.sel);
     for (const g of l.querySelectorAll('.grip')) { const v = d[g.dataset.e]; g.setAttribute('aria-valuemin', 0); g.setAttribute('aria-valuemax', dur.toFixed(1)); g.setAttribute('aria-valuenow', v.toFixed(1)); g.setAttribute('aria-valuetext', clock(v)); }
   });
 }
@@ -936,7 +1119,7 @@ for (const id of ['turn1', 'turn2', 'turn3']) {
   $(id).nextElementSibling.onclick = () => { commit(); doc.rot = 0; touched(); ui(); };
 }
 function drawLooks() { [...$('looks').children].forEach((b, i) => { const g = b.firstChild.getContext('2d'); g.clearRect(0, 0, 88, 88); drawText(g, 88, 88, { x: 0.5, y: 0.5, s: 1 }, { ...fresh('text', 1), ...LOOKS[i], text: 'Aa', size: 0.4 }); }); }
-function set(id, ev, key, read) { $(id).addEventListener(ev, () => { commit(id); doc[key] = read($(id)); touched(); if (id === 'font') { doc.bold = null; loadFont(); } ui(); }); }
+function set(id, ev, key, read) { $(id).addEventListener(ev, () => { commit(id); doc[key] = read($(id)); if (id === 'font') { doc.bold = null; loadFont(); } touched(); ui(); }); }
 set('text', 'input', 'text', e => e.value); set('font', 'change', 'font', e => +e.value); 
 set('color', 'input', 'color', e => e.value); set('back2', 'input', 'back', e => e.value); set('smooth', 'input', 'smooth', e => +e.value); set('grow', 'change', 'grow', e => e.checked); set('refind', 'change', 'refind', e => e.checked); set('invert', 'change', 'invert', e => e.checked); set('power', 'input', 'power', e => +e.value);
 set('level', 'input', 'level', e => +e.value); set('fill', 'input', 'fill', e => e.value);
@@ -955,6 +1138,8 @@ let toolPic = '';
 function choose(kind, pic) { // kind may also be 'focus', which is a blur turned inside out
   if (!ready || phase === 'following' || phase === 'recording') return;
   closeMenu();
+  if (waiting && pic) { const w = waiting; pick(-1); picking = true; Object.assign(doc.box, w); return putOn('image', pic); }
+  if (picking && !pic) { if (kind !== 'image') return putOn(kind); waiting = { ...doc.box }; return openPics(); } // the sidebar works on it too
   if (tool === kind && !pic) { tool = pen = null; return ui(); }
   video.pause(); pick(-1);
   if (kind === 'image' && !pic) { ui(); return openPics(); }
@@ -991,6 +1176,19 @@ function copyAt(i) {
   d.n = nextNo(d); proj.items.splice(i + 1, 0, d); pick(i + 1); touched(); ui(); toast(`Copied. It moves the same way as the first one.`);
 }
 /* Pictures and stickers */
+$('what').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.v) { where = b.dataset.v; try { localStorage.setItem('where', where); } catch {} whereUi(); return pills(); }
+  if (b.dataset.k === 'image') { waiting = { ...doc.box }; return openPics(); } // comes back through choose()
+  putOn(b.dataset.k);
+});
+try { if (localStorage.getItem('where') === 'near') where = 'near'; } catch {}
+$('pics').addEventListener('close', () => setTimeout(() => { waiting = null; }, 0));
+// The text or picture already covers the thing: follow what's behind it.
+$('under').onclick = () => {
+  if (!box) return; const w = over.clientWidth, h = over.clientHeight, q = plainBox(); commit();
+  Object.assign(doc.box, { x: clamp(box.x / w, 0, 1), y: clamp(box.y / h, 0, 1), w: clamp(box.w / w, q.w * 0.7, 0.5), h: clamp(box.h / h, q.h * 0.8, 0.6), rot: doc.rot }); doc.aim = true; touched(); ui();
+};
 function openPics() { $('pics').showModal(); }
 async function addFile(blob, name) { // a picture from a file, the clipboard or a drop
   if (!ready) return toast('Open a video first, then add pictures.');
@@ -1135,7 +1333,7 @@ async function coverFaces() {
             const p = { t, x: hit.tr.x, y: hit.tr.y, s: hit.tr.s }, e = hit.pts[hit.pts.length - 1]; if (e.t === t) Object.assign(e, p); else hit.pts.push(p);
             continue;
           }
-          if (proj.items.some(o => { if (!cover(o) || o.invert || !shown(t, o)) return false; const q = textAt(t, o), z = o.grow ? q.s : 1; return share({ x: q.x * img.width, y: q.y * img.height, w: o.box.w * img.width * z, h: o.box.h * img.height * z }, d) > 0.7; })) continue; // already hidden by something
+          if (proj.items.some(o => { if (!cover(o) || o.invert || !shown(t, o)) return false; const q = textAt(t, o), z = o.grow ? q.s : 1, l = lookAt(t, o).box; return share({ x: q.x * img.width, y: q.y * img.height, w: l.w * img.width * z, h: l.h * img.height * z }, d) > 0.7; })) continue; // already hidden by something
           const c = make(img, d, t); c.shot = shot;
           const old = all.find(o => o.shot === shot && !on.includes(o) && t - o.pts[o.pts.length - 1].t < 1.5 && share(here(o), { ...d, w: d.w * 1.6, h: d.h * 1.6 }) > 0.3); // someone who was out of sight for a moment
           if (old) { old.tr = c.tr; old.tr.w = old.w; old.tr.h = old.h; old.tr.s = d.h / old.h; old.tr.first = old.tr.learn(img, old.tr.fine); old.tr.lately = old.tr.first.slice(); old.tr.latelyC = old.tr.learn(img, old.tr.coarse); old.pts.push({ t, x: d.x, y: d.y, s: old.tr.s }); old.met = old.okAt = t; old.hits++; old.best = Math.max(old.best, d.q); on.push(old); continue; }
@@ -1171,7 +1369,7 @@ async function coverFaces() {
   toast(fail ? 'Finding faces stopped: ' + fail.message : good.length ? `${me.stop ? 'Stopped. ' : ''}Covered ${good.length === 1 ? '1 face' : good.length + ' faces'}. Play it through: faces turned away or very small can be missed.` : 'No faces found. Use Pixelate or Blur to cover them by hand.', good.length > 0);
 }
 const LOOK = ['kind', 'level', 'shape', 'fill'];
-$('allFaces').onclick = () => { commit(); let n = 0; for (const o of proj.items) if (o.face && o !== doc) { for (const k of LOOK) o[k] = doc[k]; n++; } touched(); ui(); toast(`${n + 1} faces now look the same.`); };
+$('allFaces').onclick = () => { commit(); let n = 0; for (const o of proj.items) if (o.face && o !== doc) { for (const k of LOOK) { o[k] = doc[k]; for (const p of o.parts || []) if (p.v) p.v[k] = doc[k]; } n++; } touched(); ui(); toast(`${n + 1} faces now look the same.`); };
 $('wipe').onclick = () => { commit(); const n = proj.items.length; proj.items = []; pick(-1); touched(); ui(); toast(`Deleted ${n} objects.`, true); };
 function freeSpot(kind) { // the emptiest place nearest the middle
   const b = kind === 'text' ? { w: 0.36, h: 0.14 } : kind === 'image' ? { w: 0.26 * H / W, h: 0.26 } : plainBox(), w = over.clientWidth, h = over.clientHeight; let best = null;
@@ -1192,18 +1390,29 @@ $('list').addEventListener('click', e => { const l = e.target.closest('li'); if 
 $('allObj').onclick = () => { phase = 'idle'; pick(-1); ui(); };
 $('rail').addEventListener('click', e => { const k = e.target.closest('button')?.dataset.add; if (k === 'hide') return openMenu(); if (k === 'size') { closeMenu(); video.pause(); if (phase === 'armed') phase = 'idle'; tool = pen = null; pick(-1); sizing = true; ui(); return $('shapeSec').scrollIntoView({ block: 'nearest' }); } if (k === 'sound' || k === 'captions') addNow(k); else if (k) choose(k); });
 const closeMenu = () => { $('menu').hidden = true; $('hideBtn').setAttribute('aria-expanded', 'false'); };
-function openMenu() { const m = $('menu'), on = m.hidden; if (!on) return closeMenu(); const b = $('hideBtn').getBoundingClientRect(); m.hidden = false; $('hideBtn').setAttribute('aria-expanded', 'true'); const side = innerWidth > 899; m.style.left = clamp(side ? b.right + 12 : b.left - 60, 8, innerWidth - m.offsetWidth - 8) + 'px'; m.style.top = clamp(side ? b.top - 40 : b.top - m.offsetHeight - 10, 8, innerHeight - m.offsetHeight - 8) + 'px'; m.querySelector('button').focus({ preventScroll: true }); }
+function openMenu() { const m = $('menu'), on = m.hidden; if (!on) return closeMenu(); const b = $('hideBtn').getBoundingClientRect(); m.hidden = false; $('hideBtn').setAttribute('aria-expanded', 'true'); const side = innerWidth > 899; m.style.left = clamp(side ? b.right + 12 : b.left - 60, 8, innerWidth - m.offsetWidth - 8) + 'px'; m.style.top = clamp(side ? b.top - 40 : b.top - m.offsetHeight - 10, 8, innerHeight - m.offsetHeight - 8) + 'px'; m.style.setProperty('--ox', side ? '0' : b.left + b.width / 2 - m.offsetLeft + 'px'); m.style.setProperty('--oy', side ? b.top + b.height / 2 - m.offsetTop + 'px' : '100%'); m.querySelector('button').focus({ preventScroll: true }); }
 $('menu').addEventListener('click', e => { const k = e.target.closest('button')?.dataset.add; closeMenu(); if (k === 'faces') coverFaces(); else if (k) choose(k); });
 addEventListener('pointerdown', e => { if (!$('menu').hidden && !e.target.closest('#menu,#hideBtn')) closeMenu(); }, true);
 $('shape9').addEventListener('click', e => { const v = e.target.closest('button')?.dataset.v; if (v === undefined) return; commit(); proj.shape.r = +v; sizing = true; touched(); ui(); });
 $('keepOn').addEventListener('change', e => { commit(); proj.shape.on = e.target.value; touched(); ui(); });
 $('dup').onclick = $('dupe').onclick = () => copyAt(proj.sel);
-$('del').onclick = $('bin').onclick = () => { remove(); over.focus({ preventScroll: true }); };
-$('clear').onclick = () => { commit(); const p = textAt(T); Object.assign(doc, { x: p.x, y: p.y, pts: [], seen: [], dense: true }); if (boxy()) { doc.box.x = p.x; doc.box.y = p.y; } doc.lost = null; fixing = false; phase = 'idle'; touched(); ui(); };
+$('del').onclick = $('bin').onclick = () => { remove(); over.focus({ preventScroll: true, focusVisible: false }); };
+$('clear').onclick = () => { commit(); const p = textAt(T); Object.assign(doc, { x: p.x, y: p.y, pts: [], seen: [], dense: true }); delete doc.parts; delete doc.part; if (boxy()) { doc.box.x = p.x; doc.box.y = p.y; } doc.lost = null; fixing = false; phase = 'idle'; touched(); ui(); };
 async function loadFont() { try { await document.fonts.load(`${weight(doc)} 40px "${FONTS[doc.font][1]}"`, doc.text || 'A'); } catch {} draw(); }
 const loadFonts = () => Promise.all(proj.items.filter(d => d.kind === 'text' || d.kind === 'captions').map(d => document.fonts.load(`${weight(d)} 40px "${FONTS[d.font][1]}"`, d.text || 'A').catch(() => {}))).then(draw);
 const HOW = { follow: ['It sticks to something in the video.', 'The cover sticks to something in the video.'], drag: ['Move it by hand while the video plays.', 'Move the cover by hand while the video plays.'], points: ['Place it at a few moments. The gaps fill in.', 'Place the cover at a few moments. The gaps fill in.'] };
 
+$('scope').addEventListener('click', e => { const v = e.target.closest('button')?.dataset.v; if (v) { scope = v; ui(); } });
+$('glide').addEventListener('click', e => { const v = e.target.closest('button')?.dataset.v; if (!v || !doc.part) return; commit(); doc.parts[doc.part].cut = v === 'cut'; touched(); ui(); });
+$('partDrop').onclick = () => { if (doc.part) { commit(); dropPart(doc.part); toast('That change is gone. The look before it carries on.', true); } };
+$('partOwn').onclick = () => { if (doc.parts) ownTrack(doc.part); };
+function partUi() {
+  $('partSec').hidden = !canPart(); if ($('partSec').hidden) return;
+  for (const b of $('scope').children) b.setAttribute('aria-pressed', b.dataset.v === scope);
+  const n = doc.parts?.length || 1, i = doc.part || 0;
+  $('partSay').textContent = n > 1 ? `Part ${i + 1} of ${n}, ${clock(Math.max(doc.from, partStart(doc, i)))} to ${clock(Math.min(doc.to, partEnd(doc, i)))}.` : scope === 'here' ? 'Pause anywhere and change its angle, size or style. The change starts there.' : 'Changes to its angle, size or style apply from start to end.';
+  $('rowGlide').hidden = $('partDrop').hidden = !i; $('partBtns').hidden = n < 2; for (const b of $('glide').children) b.setAttribute('aria-pressed', (b.dataset.v === 'cut') === !!doc.parts?.[i].cut);
+}
 function ui() {
   const busy = phase === 'following' || phase === 'recording' || !!writing, c = boxy(), has = doc.kind !== 'none';
   const v = (id, x) => { if ($(id).value !== String(x)) $(id).value = x; };
@@ -1211,7 +1420,7 @@ function ui() {
   v('power', doc.power); $('refind').checked = doc.refind; $('invert').checked = doc.invert; v('palpha', doc.alpha); v('pfill', doc.fill);
   v('back2', doc.back); $('grow').checked = doc.grow; $('levelOut').textContent = doc.level;
   for (const r of document.querySelectorAll('#panel input[type=range]')) r.style.setProperty('--p', (r.value - r.min) / (r.max - r.min) * 100 + '%');
-  showTurn(); showSize();
+  showTurn(); showSize(); partUi();
   for (const b of $('styles').children) b.setAttribute('aria-pressed', !!(b.dataset.k === 'bold' ? doc.bold ?? !!FONTS[doc.font][4] : doc[b.dataset.k]));
   $('text').style.fontFamily = `"${FONTS[doc.font][1]}", system-ui`; $('rowEdge').hidden = doc.behind !== 'edge'; for (const i of ['rowBackA', 'rowRound', 'rowPad']) $(i).hidden = doc.behind !== 'box'; $('rowShade').hidden = doc.shadow === 'none';
   $('wipe').hidden = proj.items.length < 2 || has; $('allFaces').hidden = !(doc.face && proj.items.filter(o => o.face).length > 1); $('length').hidden = has || !ready;
@@ -1231,7 +1440,15 @@ function ui() {
   const icon = video.paused ? 'play' : 'pause'; if ($('play').dataset.i !== icon) { $('play').dataset.i = icon; $('play').innerHTML = ICON[icon]; $('play').setAttribute('aria-label', icon === 'play' ? 'Play' : 'Pause'); }
   $('play').disabled = !ready || phase !== 'idle'; $('back').disabled = $('fwd').disabled = !ready || phase === 'following' || phase === 'recording';
   $('undo').disabled = !past.length || busy; $('redo').disabled = !future.length || busy; $('save').disabled = !ready || busy;
-  lanes(); marks(); cutUi(); lastClock = ''; showTime(); coach(); draw();
+  whereUi(); pills(); lanes(); marks(); cutUi(); lastClock = ''; showTime(); coach(); draw();
+}
+const less = matchMedia('(prefers-reduced-motion:reduce)');
+function pills() { // where each group's sliding pill sits
+  for (const g of document.querySelectorAll('#panel .seg:not(#styles),#where')) {
+    const all = [...g.children], i = all.findIndex(b => b.getAttribute('aria-pressed') === 'true'); g.classList.toggle('one', i >= 0); if (i < 0) { g.classList.remove('set'); continue; }
+    g.style.setProperty('--n', all.length); g.style.setProperty('--i', i); if (!g.classList.contains('set') && g.offsetParent) requestAnimationFrame(() => g.classList.add('set')); // the first time it's just there
+  }
+  const look = ['font', 'color', 'behind', 'back', 'shadow', 'shade', 'edge', 'backA', 'round', 'pad', 'caps', 'italic', 'under']; [...$('looks').children].forEach((b, i) => { const l = { ...PLAIN, ...LOOKS[i] }; b.setAttribute('aria-pressed', look.every(k => l[k] === undefined || l[k] === doc[k] || (k === 'back' && l.behind === 'none'))); });
 }
 $('play').onclick = play; $('back').onclick = () => frame(-1); $('fwd').onclick = () => frame(1);
 $('undo').onclick = () => travel(past, future); $('redo').onclick = () => travel(future, past);
