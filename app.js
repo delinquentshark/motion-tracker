@@ -2,7 +2,7 @@
 {
 const $ = id => document.getElementById(id);
 const LIB = ['./lib/mediabunny.min.mjs'];
-const SPEECH = ''; // where the speech-to-text worker is. Empty = captions are typed by hand
+const SPEECH = 'speech/worker.js';
 const video = $('video'), over = $('over'), live = $('live'), octx = over.getContext('2d');
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const clock = t => { t = Math.max(0, t); const s = Math.floor(t * 10 + 1e-6) / 10; return Math.floor(s / 60) + ':' + (s % 60).toFixed(1).padStart(4, '0'); };

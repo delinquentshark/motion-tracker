@@ -23,7 +23,7 @@ Motion Tracker takes the edits people make most and gives each one a short, obvi
 | **Hide** | Pixelate, blur or block out anything that moves. Cover every face in one click, or hide everything *except* one thing. |
 | **Zoom** | Move in on something and stay with it. |
 | **Mute** | Silence or bleep part of the sound. |
-| **Captions** | Type them and time them on the timeline. |
+| **Captions** | Turn speech into captions in 19 languages, or type them. |
 | **Shape** | Crop to 9:16, 4:5, 1:1 or 16:9, and keep your subject in the frame. |
 
 You can also trim, split, copy, rotate, and fade things in and out. Videos save as MP4 with the sound kept.
@@ -78,6 +78,7 @@ The app is plain files with no build step, so any web host works. On GitHub: Set
 - `app.js`: the app: preview, timeline, objects, sound, captions, saving
 - `tracker.js`: follows an object from frame to frame, and finds it again after a scene cut
 - `faces.js`: finds faces, in a background worker
+- `speech/`: turns speech into text, in a background worker (about 90 MB, loaded only when captions are used)
 - `lib/`: reads and writes video files, and the face model
 - `fonts/`: the fonts, with their licenses
 - `sample.mp4`: the clip it opens with
@@ -91,5 +92,6 @@ Everything runs in your browser. Videos are never uploaded, and the page is set 
 
 - [Mediabunny](https://mediabunny.dev) 1.66.7 (MPL-2.0): video files
 - YuNet (BSD 3-Clause): face detection
+- [Transformers.js](https://github.com/huggingface/transformers.js) 4.3.2 (Apache-2.0), ONNX Runtime Web (MIT) and OpenAI's Whisper base model: captions
 
-Full license texts are in `lib/` and `fonts/`.
+Full license texts are in `lib/`, `speech/` and `fonts/`.
