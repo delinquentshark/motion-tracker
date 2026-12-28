@@ -25,7 +25,7 @@ Motion Tracker takes the edits people make most and gives each one a short, obvi
 | **Clip** | Add more videos and photos, and put them in any order. |
 | **Sound** | Set the volume, or slide it while the video plays to record the changes. Mute or bleep a part. Split the sound from the video. Add your own music or recording. |
 | **Captions** | Turn speech into captions in 19 languages, or type them. |
-| **Crop** | Crop, resize, straighten, turn and mirror right on the video. 9:16, 4:5, 1:1, 16:9 or free. Effects stay where they belong. |
+| **Crop** | Crop, resize, straighten, turn and mirror right on the video. 9:16, 4:5, 1:1, 16:9 or free. Apply a crop and go on from there, as often as you like. Do it to the whole video or to just one part. Effects stay where they belong. |
 
 The timeline is a stack of rows:
 
@@ -35,6 +35,8 @@ The timeline is a stack of rows:
 Every file has a short name that's the same everywhere: V1, V2 for videos and photos, A1, A2 for sounds.
 
 **Pick things up.** Hold any clip or sound and it comes loose, like a puzzle piece. A slot shows where it will land. Drop it on any row, at any moment, or between two rows to give it a row of its own. Pieces on one row never overlap: where there's no room, the piece gets its own row right next to it, at the spot where you let go.
+
+**Leave space.** Drag a clip as far to the right as you want; the timeline keeps going. Where nothing plays, the video is black, and the timeline shows it in stripes. Fill it with a clip or a photo, put text on it, or slide the ends back together to close it.
 
 **Use as many rows as you like.** Clips on different rows can play at the same time. The higher row is in front, and every sound is heard. Drag a row by its name to move it, or drop it on another row to put them together. Double-click a name to change it.
 
@@ -64,7 +66,8 @@ Picture-in-picture, and photo editing, built on the same tools and the same way 
 12. To cover just one scene, select the cover and press **Fit it to this scene**.
 13. To build a compilation, press the **+** next to Video and pick more videos or photos. Hold a clip to pick it up and move it.
 14. To delete several effects at once, press the **dashed square** by the undo button, draw a box around them and press **Delete all highlighted**. Everything on the timeline also has its own trash icon.
-15. Press **Save video**.
+15. To frame one part differently, split the video, open **Crop**, choose **This part** and move the line onto it.
+16. Press **Save video**.
 
 Not sure what a button does? Rest the mouse on it, or hold it with a finger.
 
