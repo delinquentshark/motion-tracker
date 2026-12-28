@@ -22,11 +22,13 @@ Motion Tracker takes the edits people make most and gives each one a short, obvi
 | **Picture** | Your own images, arrows, circles, boxes and emoji, still or following something. |
 | **Hide** | Pixelate, blur or block out anything that moves. Cover every face in one click, one bar per person, or hide everything *except* one thing. |
 | **Zoom** | Move in on something and stay with it. |
-| **Mute** | Silence or bleep part of the sound. |
+| **Sound** | Set the volume, or slide it while the video plays to record the changes. Mute or bleep a part. Split the sound from the video. |
 | **Captions** | Turn speech into captions in 19 languages, or type them. |
-| **Shape** | Crop to 9:16, 4:5, 1:1 or 16:9, and keep your subject in the frame. |
+| **Crop** | Crop, resize, straighten, turn and mirror right on the video. 9:16, 4:5, 1:1, 16:9 or free. Effects stay where they belong. |
 
-You can also trim, split, copy, rotate, and fade things in and out. Videos save as MP4 with the sound kept.
+The timeline has three parts: **video**, **sound** and **effects**. Trim, split, move and delete pieces of video right there, and the effects on them go along. Zoom in for precise edits.
+
+Videos save as MP4 with the sound kept.
 
 ## What's next
 
@@ -43,7 +45,8 @@ Photo editing, built on the same tools and the same way of working.
 7. If something goes out of sight, that part of its bar is striped and you're taken to it. Click where the thing is and press **Track it here**, or leave it off.
 8. If a tracker is ever off target, pause there, drag it back and press **Track from here**.
 9. Drag a bar onto another row to put both on one row, in one color.
-10. Press **Save video**.
+10. To cut the video, move the playhead and press **S**. Click a piece to trim, move or delete it.
+11. Press **Save video**.
 
 Hiding something private? Use **Block** or a high strength, then watch the saved video through before you share it. Tracking and face finding can miss things.
 
@@ -68,12 +71,13 @@ The app is plain files with no build step, so any web host works. On GitHub: Set
 | Key | Does |
 | --- | --- |
 | Space | Play or pause |
-| I / O | Start or end the selected object at the playhead |
+| I / O | Start or end what's selected, or the video, at the playhead |
 | T | Track |
-| S | Split at the playhead |
+| S | Split what's selected, or the video, at the playhead |
+| + / - | Zoom the timeline (or Ctrl and scroll) |
 | Ctrl+D | Make a copy |
 | Ctrl+Z / Ctrl+Y | Undo or redo |
-| Delete | Delete the selected object |
+| Delete | Delete what's selected |
 | Esc | Cancel or deselect |
 
 ## Files
