@@ -1,7 +1,7 @@
 // Serves this folder at http://localhost:8123, to this computer only. Needs Node.js, nothing to install.
 const http = require('http'), fs = require('fs'), path = require('path');
 const PORT = 8123, ROOT = __dirname;
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.mp4': 'video/mp4', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.mp4': 'video/mp4', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.wasm': 'application/wasm', '.json': 'application/json', '.onnx': 'application/octet-stream' };
 http.createServer((req, res) => {
   let name;
   try { name = decodeURIComponent(req.url.split('?')[0]); } catch { name = '/404'; }

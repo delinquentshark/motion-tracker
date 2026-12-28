@@ -10,7 +10,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     # Set here because Windows can report the wrong type for scripts, and the browser then refuses them.
     extensions_map = {"": "application/octet-stream", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                       ".mjs": "text/javascript; charset=utf-8", ".mp4": "video/mp4",
-                      ".css": "text/css; charset=utf-8", ".woff2": "font/woff2"}
+                      ".css": "text/css; charset=utf-8", ".woff2": "font/woff2",
+                      ".wasm": "application/wasm", ".json": "application/json"}
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-cache")

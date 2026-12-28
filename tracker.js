@@ -17,6 +17,7 @@ class Tracker {
     this.first = this.learn(img, this.fine);
     this.lately = this.first.slice();
     this.latelyC = this.learn(img, this.coarse);
+    this.firstC = this.latelyC.slice();
     this.detail = this.spread(img);
     this.whole = this.thumb(img); this.stir = 4; this.cut = false;
   }
@@ -113,6 +114,34 @@ class Tracker {
       }
     }
     return { x, y, s, a, q: best + calm(s, a) };
+  }
+
+  // Look for the object anywhere in the frame, at several sizes. Used after it has been out of sight.
+  hunt(img, least = 0.9) { // strict on purpose: matching the wrong thing is worse than not finding it
+    this.whole = this.thumb(img);
+    const was = this.s, tilt = this.a, hits = [];
+    for (const s of [0.6, 0.78, 1, 1.28, 1.65]) {
+      const w = this.w * s, h = this.h * s, st = Math.max(3, Math.min(w, h) / 9);
+      for (let y = h * 0.3; y < img.height - h * 0.3; y += st) for (let x = w * 0.3; x < img.width - w * 0.3; x += st) {
+        const q = this.score(img, this.coarse, this.firstC, x, y, s, 0);
+        if (q > 0.45) hits.push([q, x, y, s, st]);
+      }
+    }
+    hits.sort((a, b) => b[0] - a[0]);
+    let best = null; const tried = [];
+    for (const [, x, y, s, st] of hits) {
+      if (tried.length > 7) break;
+      if (tried.some(t => Math.hypot(t[0] - x, t[1] - y) < st * 2 && Math.abs(t[2] / s - 1) < 0.2)) continue;
+      tried.push([x, y, s]); this.s = s; this.a = 0;
+      const c = this.climb(img, this.first, { x, y, s, a: 0 }, st / 2), rich = this.read(img, this.fine, c.x, c.y, c.s, c.a, new Float32Array(this.fine.length)) / this.detail;
+      if (rich < 0.5 || rich > 2) continue; // much flatter or busier than the real thing
+      if (!best || c.q > best.q) best = c;
+    }
+    this.s = was; this.a = tilt;
+    if (!best || best.q < least + (best.s < 0.8 ? 0.03 : 0)) return null; // small matches are blurrier, so they look alike more easily
+    Object.assign(this, { x: best.x, y: best.y, s: best.s, a: best.a, vx: 0, vy: 0, miss: 0, cut: false });
+    this.lately = this.learn(img, this.fine); this.latelyC = this.learn(img, this.coarse);
+    return { x: best.x, y: best.y, s: best.s, q: best.q, ok: true };
   }
 
   // Returns {x, y, s, q, ok}; ok is false when the object can't be seen in this frame.

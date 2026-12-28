@@ -3,19 +3,20 @@
 <head>
 <meta charset="utf-8">
 <title>Motion Tracker</title>
-<meta name="description" content="Pin text to something moving in a video, or hide it with pixelation, blur or a solid block. Follow an object automatically, drag by hand, or set points, then save an MP4. Runs entirely in your browser.">
+<meta name="description" content="Track text, pictures and blur through a video, hide every face in one click, add captions, zoom, crop and bleep. Free, and it all runs in your browser.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <!-- The browser itself blocks this page from contacting any other server, so a video can't leave the device. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23ff7d1f' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M3 6.5V3h3.5M17 6.5V3h-3.5M3 13.5V17h3.5M17 13.5V17h-3.5'/%3E%3Ccircle cx='10' cy='10' r='2.6' fill='%23ff7d1f' stroke='none'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="fonts/fonts.css">
 <style>
-/* Neutral greys so the video's own colours read true. Blue = text and actions, teal = covers, orange = tracking. */
+/* Glass panels over a soft glow taken from the video itself, so the app picks up the colours of whatever is open.
+   Blue = text and actions, teal = covers, violet = zoom, amber = sound, orange = tracking. */
 :root{color-scheme:light dark;
- --shell:light-dark(#e9ebef,#17181b);--card:light-dark(#ffffff,#222428);--well:light-dark(#d9dce2,#0e0f11);
- --ink:light-dark(#17191e,#f3f4f6);--soft:light-dark(#5f6470,#a3a8b3);--line:light-dark(#e2e4ea,#34373e);--wash:light-dark(#f1f2f5,#2d3036);
- --lift:light-dark(#ffffff,#464a53);--blue:#3b57f5;--pick:light-dark(#3b57f5,#8fa1ff);--teal:light-dark(#0b7f73,#0f8d80);--mark:#ff7d1f}
+ --shell:light-dark(#dfe3ea,#0d0e12);--card:light-dark(#ffffff,#1d1f25);--glass:light-dark(#ffffffa8,#1b1d24a6);--edge:light-dark(#ffffffcc,#ffffff1c);--rim:light-dark(#ffffff,#ffffff2e);
+ --ink:light-dark(#14161c,#f4f5f8);--soft:light-dark(#4d5260,#b1b6c3);--line:light-dark(#1418281f,#ffffff24);--wash:light-dark(#1418280f,#ffffff14);
+ --lift:light-dark(#ffffff,#ffffff2b);--blue:#3b57f5;--pick:light-dark(#2f4bea,#93a5ff);--teal:light-dark(#0b7f73,#0f8d80);--violet:#7a4fe0;--amber:#a85a00;--mark:#ff7d1f}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
@@ -25,41 +26,52 @@ body{margin:0;background:var(--shell);color:var(--ink);font:15px/1.45 Onest,syst
 button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none;padding:0}
 :focus-visible{outline:2px solid var(--pick);outline-offset:2px}
-.btn{min-height:40px;padding:0 16px;border-radius:20px;font-weight:600;white-space:nowrap;background:var(--card);transition:background .15s,transform .1s}
+.btn{min-height:40px;padding:0 16px;border-radius:20px;font-weight:600;white-space:nowrap;background:var(--glass);box-shadow:inset 0 1px 0 var(--rim);transition:background .15s,transform .1s}
 @media(hover:hover){.btn:hover{background:var(--lift)}}.btn:active{transform:scale(.97)}
-.btn.go{background:var(--blue);color:#fff}.btn.go:hover{background:#5870ff}
+.btn.go{background:linear-gradient(#5570ff,#3350ee);color:#fff;box-shadow:inset 0 1px 0 #ffffff59,0 4px 14px #3b57f54d}.btn.go:hover{background:linear-gradient(#6a82ff,#4360f8)}
 .lbin{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;flex:none}.lbin .ic{width:16px;height:16px}
 .btn:disabled{opacity:.4;cursor:default;transform:none}
-.card{background:var(--card);border-radius:16px}
+.card{background:var(--glass);border:1px solid var(--edge);border-radius:20px;box-shadow:inset 0 1px 0 var(--rim),0 10px 34px #0000001f;-webkit-backdrop-filter:blur(26px) saturate(1.7);backdrop-filter:blur(26px) saturate(1.7)}
+@media (prefers-reduced-transparency:reduce){:root{--glass:var(--card)}}
+#glow{position:fixed;inset:-12%;width:124%;height:124%;z-index:-1;opacity:light-dark(.55,.6);opacity:.55;filter:blur(46px) saturate(1.5);pointer-events:none}
 .ic{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;display:block}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
-#app{height:100%;display:grid;gap:10px;padding:0 12px 12px;grid-template:56px minmax(0,1fr) 60px 206px/72px minmax(0,1fr) 316px;grid-template-areas:"head head head" "rail stage panel" "coach coach panel" "time time panel"}
-@media(max-width:899px){#app{min-height:800px}#app{gap:8px;grid-template:52px minmax(0,1fr) 64px 56px 174px minmax(0,30%)/minmax(0,1fr);grid-template-areas:"head" "stage" "coach" "rail" "time" "panel"}}
-@media(max-width:560px){#app{padding:0 8px 8px;grid-template-rows:52px minmax(0,1fr) 100px 54px 152px minmax(0,24%)}}
-@media(max-height:700px) and (min-width:900px){#app{grid-template-rows:52px minmax(0,1fr) 60px 192px}}
-@media(min-height:900px) and (min-width:900px){#app{grid-template-rows:56px minmax(0,1fr) 64px 260px}}
+#app{height:100%;display:grid;gap:10px;padding:0 12px 12px;grid-template:56px minmax(0,1fr) 254px/76px minmax(0,1fr) 332px;grid-template-areas:"head head head" "rail stage panel" "time time panel"}
+@media(max-width:899px){#app{min-height:800px}#app{gap:8px;grid-template:52px minmax(0,1fr) 58px 256px minmax(0,28%)/minmax(0,1fr);grid-template-areas:"head" "stage" "rail" "time" "panel"}}
+@media(max-width:560px){#app{padding:0 8px 8px;grid-template-rows:52px minmax(0,1fr) 58px 286px minmax(0,22%)}}
+@media(max-height:700px) and (min-width:900px){#app{grid-template-rows:52px minmax(0,1fr) 220px}}
+@media(min-height:900px) and (min-width:900px){#app{grid-template-rows:56px minmax(0,1fr) 290px}}
+#capList textarea{min-height:0;height:46px;resize:none;font-size:14px;line-height:1.25;padding:5px 8px}#capList li{align-items:center}#capList textarea{background:none;border:0}
 </style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-text" viewBox="0 0 20 20"><path d="M4 6V4h12v2M10 4v12M7.5 16h5"/></symbol>
   <symbol id="i-image" viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><circle cx="7" cy="8" r="1.5" fill="currentColor" stroke="none"/><path d="m3 14.5 4.5-4 3 2.5 3-3.5 4 4"/></symbol>
-  <symbol id="i-faces" viewBox="0 0 20 20"><path d="M3 6.5V4.5A1.5 1.5 0 0 1 4.5 3h2M17 6.5V4.5A1.5 1.5 0 0 0 15.5 3h-2M3 13.5v2A1.5 1.5 0 0 0 4.5 17h2M17 13.5v2a1.5 1.5 0 0 1-1.5 1.5h-2M7.5 8v.6M12.5 8v.6M7.300 12c1.5 1.400 3.900 1.400 5.400 0"/></symbol>
+  <symbol id="i-faces" viewBox="0 0 20 20"><path d="M3 6.5V4.5A1.5 1.5 0 0 1 4.5 3h2M17 6.5V4.5A1.5 1.5 0 0 0 15.5 3h-2M3 13.5v2A1.5 1.5 0 0 0 4.5 17h2M17 13.5v2a1.5 1.5 0 0 1-1.5 1.5h-2M7.5 8v.6M12.5 8v.6M7.3 12c1.5 1.4 3.9 1.4 5.4 0"/></symbol>
   <symbol id="i-copy" viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M4.5 13A1.5 1.5 0 0 1 3 11.5v-7A1.5 1.5 0 0 1 4.5 3h7A1.5 1.5 0 0 1 13 4.5"/></symbol>
-  <symbol id="i-pixelate" viewBox="0 0 20 20"><g fill="currentColor" stroke="none"><path d="M3 3h4.700v4.700H3zM12.300 3H17v4.700h-4.700zM7.700 7.700h4.600v4.600H7.700zM3 12.300h4.700V17H3zM12.300 12.300H17V17h-4.700z"/><path opacity=".4" d="M7.700 3h4.600v4.700H7.700zM3 7.700h4.700v4.600H3zM12.300 7.700H17v4.600h-4.700zM7.700 12.300h4.600V17H7.700z"/></g></symbol>
-  <symbol id="i-blur" viewBox="0 0 20 20"><g fill="currentColor" stroke="none"><circle cx="10" cy="10" r="8.5" opacity=".22"/><circle cx="10" cy="10" r="6" opacity=".4"/><circle cx="10" cy="10" r="3.400"/></g></symbol>
+  <symbol id="i-pixelate" viewBox="0 0 20 20"><g fill="currentColor" stroke="none"><path d="M3 3h4.700v4.700H3zM12.3 3H17v4.700h-4.700zM7.7 7.700h4.600v4.600H7.700zM3 12.300h4.700V17H3zM12.3 12.300H17V17h-4.700z"/><path opacity=".4" d="M7.7 3h4.600v4.700H7.700zM3 7.700h4.700v4.600H3zM12.3 7.700H17v4.600h-4.700zM7.7 12.300h4.600V17H7.700z"/></g></symbol>
+  <symbol id="i-blur" viewBox="0 0 20 20"><g fill="currentColor" stroke="none"><circle cx="10" cy="10" r="8.5" opacity=".22"/><circle cx="10" cy="10" r="6" opacity=".4"/><circle cx="10" cy="10" r="3.4"/></g></symbol>
   <symbol id="i-block" viewBox="0 0 20 20"><rect x="2.5" y="5.5" width="15" height="9" rx="2" fill="currentColor" stroke="none"/></symbol>
-  <symbol id="i-follow" viewBox="0 0 20 20"><path d="M3 6.5V3h3.5M17 6.5V3h-3.5M3 13.5V17h3.5M17 13.5V17h-3.5"/><circle cx="10" cy="10" r="2.600" fill="currentColor" stroke="none"/></symbol>
-  <symbol id="i-drag" viewBox="0 0 20 20"><path d="M2.5 15C5 5 8 14 11 7.5"/><path d="m10.5 7 7 5.5-3.300.5-1.700 3z" fill="currentColor"/></symbol>
-  <symbol id="i-points" viewBox="0 0 20 20"><path d="M4 14.5 10 6l6 5.5"/><g fill="currentColor" stroke="none"><path d="m4 11.700 2.800 2.800L4 17.300l-2.800-2.800zM10 3.200 12.800 6 10 8.800 7.200 6zM16 8.700l2.800 2.800-2.800 2.800-2.800-2.800z"/></g></symbol>
+  <symbol id="i-follow" viewBox="0 0 20 20"><path d="M3 6.5V3h3.5M17 6.5V3h-3.5M3 13.5V17h3.5M17 13.5V17h-3.5"/><circle cx="10" cy="10" r="2.6" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-drag" viewBox="0 0 20 20"><path d="M2.5 15C5 5 8 14 11 7.5"/><path d="m10.5 7 7 5.5-3.3.5-1.7 3z" fill="currentColor"/></symbol>
+  <symbol id="i-points" viewBox="0 0 20 20"><path d="M4 14.5 10 6l6 5.5"/><g fill="currentColor" stroke="none"><path d="m4 11.7 2.8 2.800L4 17.300l-2.8-2.800zM10 3.2 12.8 6 10 8.8 7.2 6zM16 8.700l2.8 2.8-2.8 2.8-2.8-2.800z"/></g></symbol>
+  <symbol id="i-hide" viewBox="0 0 20 20"><path d="M2.5 10S5.3 4.8 10 4.800c1.2 0 2.3.3 3.2.8M17.5 10s-2.8 5.2-7.5 5.200c-1.3 0-2.4-.4-3.4-.9M3.5 16.500l13-13"/></symbol>
+  <symbol id="i-focus" viewBox="0 0 20 20"><g fill="currentColor" stroke="none"><path fill-rule="evenodd" opacity=".45" d="M4.5 2.500h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2zM10 5.200a4.8 4.8 0 1 0 0 9.6 4.8 4.8 0 0 0 0-9.600z"/><circle cx="10" cy="10" r="2.6"/></g></symbol>
+  <symbol id="i-zoom" viewBox="0 0 20 20"><circle cx="8.8" cy="8.8" r="5.3"/><path d="m12.8 12.8 4 4M8.8 6.500v4.600M6.5 8.800h4.6"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 20 20"><path d="M3 8v4h2.800L9.5 15.500v-11L5.8 8zM13 8l4 4M17 8l-4 4"/></symbol>
+  <symbol id="i-captions" viewBox="0 0 20 20"><rect x="2.5" y="4" width="15" height="12" rx="2.5"/><path d="M5.5 10h3.500M11.5 10h3M5.5 13h5M13 13h1.5"/></symbol>
+  <symbol id="i-size" viewBox="0 0 20 20"><path d="M5.5 2v12.500H18M2 5.500h12.500V18"/></symbol>
+  <symbol id="i-split" viewBox="0 0 20 20"><path d="M10 2.500v15M7 7H3v6h4M13 7h4v6h-4"/></symbol>
   <symbol id="i-bin" viewBox="0 0 20 20"><path d="M3.5 5.5h13M8 5.5V3.5h4v2M5.5 5.5l.7 11h7.600l.7-11M8.5 8.5v5M11.5 8.5v5"/></symbol>
 </svg>
+<canvas id="glow" width="24" height="14" aria-hidden="true"></canvas>
 <div id="app">
 
 <style>
 header{grid-area:head;display:flex;align-items:center;gap:8px}
-header>svg{width:26px;height:26px;color:var(--mark);stroke-width:2.200;flex:none}
+header>svg{width:26px;height:26px;color:var(--mark);stroke-width:2.2;flex:none}
 h1{font-size:16px;font-weight:700;margin:0;letter-spacing:-.01em;white-space:nowrap}
 #name{flex:1;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--soft);padding-left:6px}
 @media(max-width:560px){#name{display:none}h1{margin-right:auto}header .btn{padding:0 13px}}
@@ -76,32 +88,33 @@ h1{font-size:16px;font-weight:700;margin:0;letter-spacing:-.01em;white-space:now
 
 <style>
 #rail{grid-area:rail;display:flex;flex-direction:column;gap:4px;padding:6px;align-self:start;max-height:100%;overflow-y:auto;scrollbar-width:none}
-#rail button[aria-pressed=true]{background:var(--blue);color:#fff}
-#rail>span{font-size:13px;font-weight:600;text-align:center;padding:6px 0 4px}
+#rail button[aria-pressed=true],#hideBtn[aria-expanded=true]{background:linear-gradient(#5570ff,#3350ee);color:#fff;box-shadow:inset 0 1px 0 #ffffff59}
+#menu{position:fixed;z-index:5;width:266px;padding:6px;background:color-mix(in srgb,var(--card) 88%,transparent)}#menu button{display:grid;grid-template-columns:26px 1fr;gap:0 10px;align-items:center;width:100%;text-align:left;padding:9px 10px;border-radius:14px}#menu .ic{grid-row:span 2;width:22px;height:22px;color:var(--teal)}#menu b{font-weight:600;font-size:15px;line-height:1.25}#menu small{font-size:13px;color:var(--soft);line-height:1.3}#menu button:hover,#menu button:focus-visible{background:var(--wash)}
+
 #rail button{display:grid;justify-items:center;gap:4px;padding:8px 0 7px;border-radius:11px;font-size:13px;font-weight:500;line-height:1;color:var(--soft);transition:background .15s,color .15s}
 @media(hover:hover){#rail button:not([aria-pressed=true]):hover:not(:disabled){background:var(--wash);color:var(--ink)}}#rail button:disabled{opacity:.4;cursor:default}
 #rail .ic{width:22px;height:22px}
-@media(max-width:899px){#rail>span{display:none}#rail{flex-direction:row;align-items:stretch;align-self:auto;padding:4px}#rail button{flex:1;place-content:center;gap:3px;min-height:46px;padding:0}#rail .ic{width:18px;height:18px}}
+@media(max-width:899px){#rail{flex-direction:row;align-items:stretch;align-self:auto;padding:4px}#rail button{flex:1;place-content:center;gap:3px;min-height:46px;padding:0}#rail .ic{width:18px;height:18px}}
 </style>
-<nav id="rail" class="card" aria-label="Add an object">
-  <span>Add</span>
-  <button data-add="text" aria-label="Add text"><svg class="ic"><use href="#i-text"/></svg>Text</button>
-  <button data-add="image" aria-label="Add a picture or sticker"><svg class="ic"><use href="#i-image"/></svg>Picture</button>
-  <button data-add="pixelate" aria-label="Add a pixelated cover"><svg class="ic"><use href="#i-pixelate"/></svg>Pixelate</button>
-  <button data-add="blur" aria-label="Add a blurred cover"><svg class="ic"><use href="#i-blur"/></svg>Blur</button>
-  <button data-add="block" aria-label="Add a solid block"><svg class="ic"><use href="#i-block"/></svg>Block</button>
-  <button data-add="faces" aria-label="Find and cover every face"><svg class="ic"><use href="#i-faces"/></svg>Faces</button>
+<nav id="rail" class="card" aria-label="Add something">
+  <button data-add="text"><svg class="ic"><use href="#i-text"/></svg>Text</button>
+  <button data-add="image"><svg class="ic"><use href="#i-image"/></svg>Picture</button>
+  <button data-add="hide" id="hideBtn" aria-haspopup="true" aria-expanded="false"><svg class="ic"><use href="#i-hide"/></svg>Hide</button>
+  <button data-add="zoom"><svg class="ic"><use href="#i-zoom"/></svg>Zoom</button>
+  <button data-add="sound"><svg class="ic"><use href="#i-sound"/></svg>Mute</button>
+  <button data-add="captions"><svg class="ic"><use href="#i-captions"/></svg>Captions</button>
+  <button data-add="size"><svg class="ic"><use href="#i-size"/></svg>Shape</button>
 </nav>
 
 <style>
-#stage{grid-area:stage;position:relative;overflow:hidden;background:var(--well);border-radius:16px}
-#fit{position:absolute;background:#000;border-radius:6px;overflow:hidden}
-#fit>*{position:absolute;inset:0;width:100%;height:100%;display:block}
-#dupe{color:#17191e!important}#dupe:hover{background:#17191e!important;color:#fff!important}
-#bin,#dupe{position:absolute;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:#fff;color:#c4232f;box-shadow:0 1px 6px #0006;transition:background .15s,color .15s}#bin:hover{background:#c4232f;color:#fff}
+#stage{grid-area:stage;position:relative;overflow:hidden;border-radius:20px;background:light-dark(#ffffff3d,#00000045);border:1px solid var(--edge)}
+#fit{position:absolute;background:#000;border-radius:10px;overflow:hidden;box-shadow:0 12px 40px #00000040}
+#fit>*,#frame,#view,#view>*{position:absolute;inset:0;width:100%;height:100%;display:block}#view{transform-origin:0 0}#cap{pointer-events:none}
+#tools{position:absolute;left:0;top:0;display:flex;align-items:center;gap:2px;padding:4px;border-radius:24px;background:color-mix(in srgb,var(--card) 76%,transparent);z-index:1}
+#tools button:not(.go){width:40px;height:40px;border-radius:50%;display:grid;place-items:center}#tools button:not(.go):hover{background:var(--wash)}#tools #bin{color:light-dark(#c4232f,#ff8088)}#tools .go{margin-right:2px;min-height:40px}
 body.placing #stage{box-shadow:inset 0 0 0 3px var(--blue)}
 #over{touch-action:none}#over:focus-visible{outline-offset:-2px}
-#drop{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;text-align:center;padding:20px;background:var(--well)}
+#drop{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;text-align:center;padding:20px;background:var(--card)}
 #drop p{margin:0 0 6px;max-width:38ch;color:var(--soft)}#drop b{font-size:22px;font-weight:700;line-height:1.2}
 body.over #stage::after{content:"Drop your video here";position:absolute;inset:0;display:grid;place-content:center;border-radius:16px;background:var(--blue);color:#fff;font-size:22px;font-weight:700}
 #toast{position:absolute;left:50%;top:12px;transform:translateX(-50%);max-width:calc(100% - 24px);width:max-content;background:#17191ef2;color:#fff;border-radius:18px;padding:8px 16px;font-size:14px;z-index:2}
@@ -109,53 +122,55 @@ body.over #stage::after{content:"Drop your video here";position:absolute;inset:0
 </style>
 <main id="stage">
   <div id="fit">
-    <video id="video" playsinline preload="auto"></video>
-    <canvas id="live" hidden></canvas>
-    <canvas id="over" tabindex="0" role="img" aria-label="Video preview. Arrow keys move the selected object."></canvas>
+    <div id="frame"><div id="view">
+      <video id="video" playsinline preload="auto"></video>
+      <canvas id="live" hidden></canvas>
+      <canvas id="over" tabindex="0" role="img" aria-label="Video preview. Arrow keys move the selected object."></canvas>
+    </div></div>
+    <canvas id="cap"></canvas>
   </div>
-  <button id="dupe" hidden aria-label="Make a copy" title="Make a copy"><svg class="ic"><use href="#i-copy"/></svg></button>
-  <button id="bin" hidden title="Delete"><svg class="ic"><use href="#i-bin"/></svg></button>
+  <div id="tools" class="card" hidden role="toolbar" aria-label="Selected object">
+    <button id="goTool" class="btn go"></button>
+    <button id="dupe" aria-label="Make a copy" title="Make a copy"><svg class="ic"><use href="#i-copy"/></svg></button>
+    <button id="bin" title="Delete"><svg class="ic"><use href="#i-bin"/></svg></button>
+  </div>
   <div id="drop" hidden><b id="dropTitle">Open a video to start</b><p id="dropText">Drop a file here or choose one. It stays on your device.</p><button class="btn go" id="open2">Open video</button></div>
   <div id="toast" role="status" hidden></div>
 </main>
 
-<style>
-#coach{grid-area:coach;position:relative;display:flex;align-items:center;gap:12px;padding:0 12px 0 14px;overflow:hidden}
-#who{display:flex;align-items:center;gap:6px;flex:none;max-width:150px;padding:5px 11px 5px 9px;border-radius:14px;font-size:13px;font-weight:600;white-space:nowrap;color:#fff;background:var(--teal)}#who.text{background:var(--blue)}
-#who .ic{width:14px;height:14px;flex:none}#who span{overflow:hidden;text-overflow:ellipsis}
-#say{flex:1;font-size:15px;line-height:1.3;font-weight:500}
-#acts{display:flex;gap:6px;flex:none}#acts .btn:not(.go){background:var(--wash)}#acts .btn:not(.go):hover{background:var(--line)}
-#bar{position:absolute;left:0;right:0;bottom:0;height:4px;background:var(--wash)}#bar i{display:block;height:100%;width:0;background:var(--mark)}
-@media(max-width:899px){#say{font-size:14px}}
-@media(max-width:560px){#coach{flex-wrap:wrap;align-content:center;gap:8px;padding:0 10px}#who{max-width:104px}#say{flex:1 1 60%;font-size:13.5px}#who+#say{flex-basis:0}#acts{flex-basis:100%}#acts .btn{flex:1;padding:0 8px}}
-</style>
-<section id="coach" class="card" aria-label="Next step">
-  <div id="who" hidden><svg class="ic"><use href="#i-text"/></svg><span></span></div>
-  <div id="say" aria-live="polite">Loading the sample clip…</div>
-  <div id="acts"></div>
-  <div id="bar" hidden><i></i></div>
-</section>
 
 <style>
-#time{grid-area:time;overflow:clip;padding:8px 12px 12px;user-select:none;-webkit-user-select:none}
-#keys{display:flex;align-items:center;gap:2px;margin-bottom:16px}
-#keys button{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;transition:background .15s}
-#keys button:hover:not(:disabled){background:var(--wash)}#keys button:disabled{opacity:.3;cursor:default}
+#dock{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:14px;height:44px}
+#coach{display:flex;align-items:center;justify-content:center;gap:10px;height:44px}
+#who{display:flex;align-items:center;gap:6px;flex:none;max-width:150px;padding:5px 11px 5px 9px;border-radius:14px;font-size:13px;font-weight:600;white-space:nowrap;color:#fff;background:var(--teal)}#who.text{background:var(--blue)}#who.zoom{background:var(--violet)}#who.sound{background:var(--amber)}
+#who .ic{width:14px;height:14px;flex:none}#who span{overflow:hidden;text-overflow:ellipsis}
+#say{flex:0 1 auto;font-size:14.5px;line-height:1.25;font-weight:500}
+body.near #acts .btn.go{display:none}
+#acts{display:flex;gap:6px;flex:none}#acts .btn{min-height:38px}#acts .btn:not(.go){background:var(--wash)}#acts .btn:not(.go):hover{background:var(--line)}
+#bar{position:absolute;left:0;right:0;top:0;height:4px;background:var(--wash)}#bar i{display:block;height:100%;width:0;background:var(--mark)}
+#time{grid-area:time;position:relative;overflow:clip;padding:8px 14px 12px;user-select:none;-webkit-user-select:none}
+#keys,#hist{display:flex;align-items:center;gap:2px}
+#keys button,#hist button{flex:none;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;transition:background .15s}
+#keys button:hover:not(:disabled),#hist button:hover:not(:disabled){background:var(--wash)}#keys button:disabled,#hist button:disabled{opacity:.3;cursor:default}
 #keys #play{background:var(--ink);color:var(--card);margin-right:4px}#keys #play:hover:not(:disabled){background:var(--pick)}
-#clock{font-variant-numeric:tabular-nums;font-size:14px;margin:0 auto 0 8px;white-space:nowrap;font-weight:500}#clock span{color:var(--soft);font-weight:400}
-#tl::before{content:"";position:absolute;inset:-10px -12px auto;height:20px}
+#clock{font-variant-numeric:tabular-nums;font-size:14px;margin:0 0 0 8px;white-space:nowrap;font-weight:500}#clock span{color:var(--soft);font-weight:400}
 #tl{position:relative;touch-action:none;cursor:pointer;margin:0 12px}
+#ruler{height:34px;position:relative}
+#flag{position:absolute;left:0;top:3px;display:flex;align-items:center;gap:4px;white-space:nowrap;z-index:3}#flag.text{--c:var(--blue)}#flag.zoom{--c:var(--violet)}#flag.sound{--c:var(--amber)}#flag.L #now{order:-1}#flag.R #now{order:3}
+#now{min-width:58px;height:28px;padding:0 11px;border-radius:14px;display:grid;place-items:center;background:var(--ink);color:var(--card);font-size:13.500px;font-weight:700;font-variant-numeric:tabular-nums;cursor:grab;touch-action:none;position:relative}#now::before{content:"";position:absolute;inset:-6px -4px}
+.here{height:28px;padding:0 11px;border-radius:14px;font-size:13px;font-weight:600;color:#fff;background:var(--c,var(--teal));box-shadow:inset 0 1px 0 #ffffff4d;position:relative}.here::before{content:"";position:absolute;inset:-4px 0}.here:hover{filter:brightness(1.14)}
+body.held #now{background:var(--mark);color:#1b0c00;cursor:grabbing}
 #strip{display:block;width:100%;height:44px;background:var(--wash)}
-.shade{position:absolute;top:0;height:44px;background:color-mix(in srgb,var(--card) 78%,transparent);pointer-events:none}#shadeA{left:0}#shadeB{right:0}
-.cutgrip{position:absolute;top:0;width:12px;height:44px;background:var(--ink);cursor:ew-resize;touch-action:none;z-index:2}.cutgrip::before{content:"";position:absolute;inset:6px -5px 0}.cutgrip::after{content:"";position:absolute;left:5px;top:14px;width:2px;height:16px;border-radius:1px;background:var(--card)}
+.shade{position:absolute;top:34px;height:44px;background:color-mix(in srgb,var(--card) 78%,transparent);pointer-events:none}#shadeA{left:0}#shadeB{right:0}
+.cutgrip{position:absolute;top:34px;width:12px;height:44px;background:var(--ink);cursor:ew-resize;touch-action:none;z-index:2}.cutgrip::before{content:"";position:absolute;inset:6px -5px 0}.cutgrip::after{content:"";position:absolute;left:5px;top:14px;width:2px;height:16px;border-radius:1px;background:var(--card)}
 #cutA{margin-left:-12px;border-radius:7px 0 0 7px}#cutB{border-radius:0 7px 7px 0}
-#lanes{margin:6px -12px 0;padding:0 12px;height:80px;overflow-y:auto;position:relative;touch-action:pan-y;scrollbar-width:thin}
+#lanes{margin:6px -12px 0;padding:0 12px;overflow-x:hidden;height:98px;overflow-y:auto;position:relative;touch-action:pan-y;scrollbar-width:thin}
 .lane{position:relative;height:30px;margin-bottom:4px}.lane:last-child{margin:0}
 .span{position:absolute;top:0;height:30px;border-radius:7px;background:color-mix(in srgb,var(--c) 26%,var(--card));color:var(--ink);transition:background .15s}
 .lane:not(.on) .span:hover{background:color-mix(in srgb,var(--c) 42%,var(--card))}
-.lane{--c:var(--teal)}.lane.text{--c:var(--blue)}
+.lane{--c:var(--teal)}.lane.text{--c:var(--blue)}.lane.zoom{--c:var(--violet)}.lane.sound{--c:var(--amber)}
 .on .span{background:var(--c);color:#fff;border-radius:0}
-.nm{position:absolute;inset:0 32px 0 0;padding:0 8px;display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;overflow:hidden;white-space:nowrap}.nm em{font-style:normal;font-weight:400;opacity:.8}
+.nm{position:absolute;inset:0 32px 0 0;padding:0 8px;display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;overflow:hidden;white-space:nowrap}.nm em{font-style:normal;font-weight:400;opacity:.8}.nm>span,.nm em{min-width:0;overflow:hidden;text-overflow:ellipsis}.nm>span{flex:0 1 auto}.nm em{flex:0 1000 auto}.lane .span{container-type:inline-size}@container(max-width:150px){.nm em{display:none}}@container(max-width:64px){.nm{right:0;padding:0;justify-content:center}.nm>span{display:none}.span .lbin{display:none}}
 .span .lbin{position:absolute;right:2px;top:1px}.span .lbin:hover{background:#0003}
 .span .ic{width:14px;height:14px;flex:none}
 .grip{position:absolute;top:0;width:12px;height:30px;background:var(--c);filter:brightness(.78);cursor:ew-resize;touch-action:none}
@@ -164,27 +179,50 @@ body.over #stage::after{content:"Drop your video here";position:absolute;inset:0
 .marks{position:absolute;inset:0;pointer-events:none}
 .marks u{position:absolute;bottom:0;height:3px;background:var(--mark)}
 .marks i{position:absolute;top:9px;width:12px;height:12px;margin-left:-6px;transform:rotate(45deg);background:#fff;border-radius:2px;box-shadow:0 0 0 1.5px #17191e}
+.marks q{position:absolute;top:0;height:30px;background:repeating-linear-gradient(135deg,var(--card) 0 4px,transparent 4px 8px);quotes:none;opacity:.42}.marks s{position:absolute;bottom:3px;height:4px;border-radius:2px;background:#ffffffb0}.lane.caps .nm{padding-bottom:9px}.marks s.on{background:#fff;box-shadow:0 0 0 1.5px var(--mark)}
+.on .span{cursor:grab}
+#tl.snapped .on .span{outline:2px solid var(--mark);outline-offset:-2px}
 .marks i.on{background:var(--mark)}
-#head{position:absolute;top:-8px;bottom:-4px;width:2px;margin-left:-1px;background:var(--ink);box-shadow:0 0 0 1px var(--card);pointer-events:none;border-radius:1px}
-#head::before{content:"";position:absolute;left:-8px;top:-6px;width:18px;height:18px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--card);transition:transform .12s}
-#head::after{content:"";position:absolute;left:-19px;top:-8px;width:40px;height:56px;pointer-events:auto;cursor:grab;touch-action:none} /* a target much bigger than the dot */
-#head:hover::before{transform:scale(1.2)}#head.held::before{transform:scale(1.3);background:var(--mark)}#head.held::after{cursor:grabbing}
-@media(max-width:899px){#strip,.shade,.cutgrip{height:36px}.cutgrip::after{top:10px}#lanes{height:64px}#time{padding-block:4px 10px}#keys{margin-bottom:12px}}
-@media(max-width:560px){#lanes{height:46px}#strip,.shade,.cutgrip{height:34px}}
-@media(max-height:700px) and (min-width:900px){#lanes{height:66px}}
-@media(min-height:900px) and (min-width:900px){#lanes{height:134px}}
+#head{position:absolute;top:30px;bottom:-4px;width:2px;margin-left:-1px;background:var(--ink);box-shadow:0 0 0 1px var(--card);pointer-events:none;border-radius:1px;z-index:2}
+#head::after{content:"";position:absolute;left:-15px;top:0;width:32px;height:50px;pointer-events:auto;cursor:grab;touch-action:none} /* easy to grab over the film strip too */
+body.held #head{background:var(--mark)}body.held #head::after{cursor:grabbing}
+@media(max-width:899px){#strip,.shade,.cutgrip{height:36px}.cutgrip::after{top:10px}#lanes{height:64px}#time{padding-block:6px 10px}#dock{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'c c' 'k h';height:92px;gap:4px 8px}#coach{grid-area:c;justify-content:flex-start}#keys{grid-area:k}#hist{grid-area:h}#say{flex:1;font-size:14px}}
+@media(max-width:560px){#dock{height:120px}#coach{height:74px;flex-wrap:wrap;gap:4px 8px;align-content:center}#who{max-width:96px}#say{flex:1 1 50%;font-size:13.5px}#acts{flex-basis:100%}#acts .btn{flex:1;padding:0 6px;min-height:36px}#lanes{height:64px}#strip,.shade,.cutgrip{height:34px}}
+@media(max-height:700px) and (min-width:900px){#lanes{height:64px}}
+@media(min-height:900px) and (min-width:900px){#lanes{height:132px}}
+#lanes{scroll-snap-type:y mandatory}.lane,#lanes p{scroll-snap-align:start}.span .lbin{width:30px;height:30px;top:0}
+@media(min-width:900px) and (max-width:1120px){#dock{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'c c' 'k h';height:88px;gap:4px 8px}#coach{grid-area:c;justify-content:flex-start}#keys{grid-area:k}#hist{grid-area:h}#say{flex:1}
+#app{grid-template-rows:56px minmax(0,1fr) 298px;grid-template-columns:76px minmax(0,1fr) 328px}}
+@media(min-width:900px) and (max-height:780px){#app{grid-template-areas:"head head head" "rail stage panel" "rail time panel"}}
+@media(min-width:900px) and (max-width:1120px) and (max-height:700px){#app{grid-template-rows:52px minmax(0,1fr) 264px}}
+@media(min-width:900px) and (max-width:1120px) and (min-height:900px){#app{grid-template-rows:56px minmax(0,1fr) 334px}}
+@media(max-width:560px){#keys button:not(#play),#hist button{width:36px}#clock{margin-left:4px;font-size:13.5px}#rail{padding:4px 2px;gap:0}#rail button{font-size:12px;letter-spacing:-.01em}header .btn{font-size:14px;padding:0 12px;flex:none}}
+@media(max-width:400px){#rail button{font-size:11.5px;letter-spacing:-.02em}#clock{font-size:13px;margin-left:2px}}
+@media(max-width:380px){#rail button{font-size:11px}#clock span{display:none}h1{font-size:15px}#keys button:not(#play),#hist button{width:32px}}
 #lanes p{margin:0;height:30px;line-height:28px;border:1px dashed var(--line);border-radius:7px;text-align:center;font-size:13px;color:var(--soft)}
 </style>
 <section id="time" class="card" aria-label="Timeline">
-  <div id="keys">
-    <button id="play" aria-label="Play"></button>
-    <button id="back" aria-label="Back one frame"><svg class="ic"><path d="M14 5v10l-6.5-5zM5 5v10" fill="currentColor"/></svg></button>
-    <button id="fwd" aria-label="Forward one frame"><svg class="ic"><path d="M6 5v10l6.5-5zM15 5v10" fill="currentColor"/></svg></button>
-    <div id="clock"></div>
-    <button id="undo" aria-label="Undo"><svg class="ic"><path d="M7.5 4 4 7.5 7.5 11M4.5 7.5h7a4.200 4.200 0 0 1 0 8.5H8"/></svg></button>
-    <button id="redo" aria-label="Redo"><svg class="ic"><path d="M12.5 4 16 7.5 12.5 11M15.5 7.5h-7a4.200 4.200 0 0 0 0 8.5H12"/></svg></button>
+  <div id="bar" hidden><i></i></div>
+  <div id="dock">
+    <div id="keys">
+      <button id="play" aria-label="Play"></button>
+      <button id="back" aria-label="Back one frame"><svg class="ic"><path d="M14 5v10l-6.5-5zM5 5v10" fill="currentColor"/></svg></button>
+      <button id="fwd" aria-label="Forward one frame"><svg class="ic"><path d="M6 5v10l6.5-5zM15 5v10" fill="currentColor"/></svg></button>
+      <div id="clock"></div>
+    </div>
+    <div id="coach" aria-label="Next step">
+      <div id="who" hidden><svg class="ic"><use href="#i-text"/></svg><span></span></div>
+      <div id="say" aria-live="polite">Loading the sample clip…</div>
+      <div id="acts"></div>
+    </div>
+    <div id="hist">
+      <button id="split" aria-label="Split at the playhead" title="Split at the playhead (S)"><svg class="ic"><use href="#i-split"/></svg></button>
+      <button id="undo" aria-label="Undo" title="Undo (Ctrl+Z)"><svg class="ic"><path d="M7.5 4 4 7.5 7.5 11M4.5 7.500h7a4.2 4.2 0 0 1 0 8.500H8"/></svg></button>
+      <button id="redo" aria-label="Redo" title="Redo (Ctrl+Y)"><svg class="ic"><path d="M12.5 4 16 7.5 12.5 11M15.5 7.500h-7a4.2 4.2 0 0 0 0 8.500H12"/></svg></button>
+    </div>
   </div>
   <div id="tl">
+    <div id="ruler"><div id="flag"><button class="here" id="hereA" title="Turn it on at this moment (I)">Start here</button><div id="now"></div><button class="here" id="hereB" title="Turn it off at this moment (O)">End here</button></div></div>
     <canvas id="strip"></canvas>
     <div class="shade" id="shadeA"></div><div class="shade" id="shadeB"></div>
     <div class="cutgrip" id="cutA" data-e="a" role="slider" tabindex="0" aria-label="Video starts at" title="Drag to trim the start"></div>
@@ -208,18 +246,18 @@ body.over #stage::after{content:"Drop your video here";position:absolute;inset:0
 #list .lbin{width:36px;height:36px}#list .lbin:hover{background:var(--line)}
 #kindName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 details summary{cursor:pointer;font-size:14px;font-weight:500;min-height:40px;display:flex;align-items:center;gap:8px;list-style:none}details summary::-webkit-details-marker{display:none}details summary::after{content:"";width:7px;height:7px;border:solid var(--soft);border-width:0 2px 2px 0;transform:rotate(45deg) translate(-2px,-2px);transition:transform .15s}details[open] summary::after{transform:rotate(225deg) translate(-2px,-2px)}
-.seg{display:flex;gap:2px;padding:3px;border-radius:11px;background:var(--wash)}
-.seg button{flex:1;min-height:36px;border-radius:8px;padding:0 6px;font-weight:500;color:var(--soft);transition:background .15s,color .15s}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:2px;min-width:0;padding:3px;border-radius:11px;background:var(--wash)}
+.seg button{min-width:0;min-height:36px;border-radius:8px;padding:0 4px;font-size:14px;line-height:1.2;font-weight:550;text-align:center;white-space:nowrap;color:var(--soft);transition:background .15s,color .15s}
 .seg button:hover:not(:disabled){color:var(--ink)}
-.seg button[aria-pressed=true]{background:var(--lift);color:var(--ink);font-weight:600;box-shadow:0 1px 3px #0002}
-.row.num{grid-template-columns:88px 1fr 66px;color:inherit;text-align:left;font-weight:400}.row.num input[type=number]{width:100%;height:38px;border:1px solid transparent;border-radius:10px;background:var(--wash);padding:0 8px;font-size:15px;text-align:center;appearance:textfield;-moz-appearance:textfield}input[type=number]::-webkit-inner-spin-button{appearance:none}
+.seg button[aria-pressed=true]{background:var(--lift);color:var(--ink);box-shadow:0 1px 3px #0002}
+.row.num{grid-template-columns:88px 1fr 58px;color:inherit;text-align:left;font-weight:400}.row.num input[type=number]{width:100%;height:34px;border:1px solid transparent;border-radius:10px;background:var(--wash);padding:0 4px;font-size:14px;font-weight:600;text-align:center;appearance:textfield;-moz-appearance:textfield}input[type=number]::-webkit-inner-spin-button{appearance:none}
 .seg.small{margin:2px 0 8px}.seg.small button{min-height:32px;font-size:13px;padding:0}
 .duo{display:grid;grid-template-columns:4fr 3fr;gap:8px;margin-bottom:4px}.seg .ic{margin:auto;width:18px;height:18px}
 #mode button{display:grid;justify-items:center;gap:5px;padding:10px 0 9px;line-height:1}#mode .ic{width:22px;height:22px}#mode button[aria-pressed=true] .ic{color:var(--mark)}
 #modeSay{margin:10px 2px 4px;font-size:14px;color:var(--soft);line-height:1.4}
 .row{display:grid;grid-template-columns:88px 1fr;align-items:center;gap:10px;min-height:46px}
 .row>span:first-child,.row>label:first-child,.check{font-size:14px}
-.row.val{grid-template-columns:88px 1fr 44px}.num{font-variant-numeric:tabular-nums;font-size:14px;font-weight:600;text-align:right;min-height:32px;color:var(--pick)}.num:disabled{color:inherit;cursor:default}.row output{font-variant-numeric:tabular-nums;font-size:14px;font-weight:600;text-align:right}
+.row.val{grid-template-columns:88px 1fr 58px}.row.val button.num,.row.val output{display:grid;place-items:center;height:34px;padding:0 4px;border-radius:10px;background:var(--wash);font-variant-numeric:tabular-nums;font-size:14px;font-weight:600;color:var(--pick)}.row.val button.num:hover:not(:disabled){background:var(--line)}.row.val button.num:disabled,.row.val output{color:inherit;cursor:default}
 .check{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:46px;cursor:pointer}
 .check input{appearance:none;width:40px;height:24px;margin:0;border-radius:12px;background:var(--line);position:relative;flex:none;cursor:pointer;transition:background .15s}
 .check input::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px #0004;transition:transform .15s}
@@ -231,7 +269,7 @@ input[type=range]::-webkit-slider-thumb{appearance:none;width:20px;height:20px;b
 input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:#fff;border:0;box-shadow:0 0 0 1px #0002,0 1px 4px #0005}
 textarea,select{width:100%;border:1px solid transparent;border-radius:11px;background:var(--wash);padding:10px 12px;font-size:16px}
 textarea:focus,select:focus{border-color:var(--pick);outline:0}
-textarea{display:block;height:64px;resize:vertical;margin-bottom:10px}select{height:42px;padding-block:0}option{background:var(--card)}
+textarea{display:block;height:64px;resize:vertical;margin-bottom:10px}select{height:42px;padding-block:0}option{background:var(--card);color:var(--ink)}
 #looks{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-bottom:6px}
 #looks button{height:42px;border-radius:10px;background:#8a91a1;display:grid;place-items:center;overflow:hidden;transition:transform .1s}#looks button:hover{transform:translateY(-1px)}
 #looks canvas{width:42px;height:42px;pointer-events:none}
@@ -239,17 +277,43 @@ textarea{display:block;height:64px;resize:vertical;margin-bottom:10px}select{hei
 input[type=color]{appearance:none;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:none;cursor:pointer;box-shadow:0 0 0 1px var(--line)}
 input[type=color]::-webkit-color-swatch-wrapper{padding:3px}input[type=color]::-webkit-color-swatch{border:1px solid #0003;border-radius:50%}input[type=color]::-moz-color-swatch{border:1px solid #0003;border-radius:50%}
 #weak{font-size:14px;line-height:1.4;margin:4px 0 0;padding:10px 12px;border-radius:11px;background:var(--wash)}
+#capAuto,#capAdd{width:100%}#capAuto{margin-top:8px}#capAdd{background:var(--wash);margin-bottom:6px}#capAdd:hover{background:var(--line)}
+#capList{list-style:none;margin:10px 0;padding:0;display:grid;gap:4px;max-height:236px;overflow-y:auto;scrollbar-width:thin}#capList li{display:grid;grid-template-columns:52px 1fr 30px;align-items:center;gap:2px;border-radius:11px;background:var(--wash);padding:2px 4px 2px 2px}#capList li.on{box-shadow:0 0 0 1.5px var(--pick)}
+.when{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--soft);min-height:34px;border-radius:9px}.when:hover{background:var(--line)}#capList input{border:0;background:none;font-size:15px;min-height:36px;width:100%;padding:0 4px}#capList input:focus{outline:0}
+.note{font-size:14px;color:var(--soft);margin:4px 2px;line-height:1.4}
+#shape9 button{display:grid;justify-items:center;align-content:center;gap:6px;padding:0;font-size:13px;line-height:1;height:58px}#shape9 i{display:block;height:20px;max-width:26px;border:2px solid currentColor;border-radius:4px}#panel section>.seg{margin-bottom:8px}
+.pickit.zoom .ic{color:var(--violet)!important}.pickit.sound .ic{color:var(--amber)!important}
 #lenSay{margin:0 0 10px;font-size:14px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}#length .btn,#allFaces{background:var(--wash)}#length .btn:hover,#allFaces:hover{background:var(--line)}#cutAll,#allFaces{width:100%;margin-top:8px}
 #clear{background:var(--wash);width:100%;margin-top:8px}#clear:hover:not(:disabled){background:var(--line)}
 @media(min-width:640px) and (max-width:899px){#props{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}#panel section{margin-top:8px}}
 </style>
 <aside id="panel" class="card">
   <div class="top"><button id="allObj" aria-label="All objects"><svg class="ic"><path d="M12 4.5 6.5 10l5.5 5.5"/></svg></button><svg class="ic" id="kindIcon"><use href="#i-text"/></svg><h2 id="kindName">Text</h2><button id="wipe" hidden>Delete all</button><button id="dup" aria-label="Make a copy" title="Make a copy"><svg class="ic"><use href="#i-copy"/></svg></button><button id="del" aria-label="Delete this object"><svg class="ic"><use href="#i-bin"/></svg></button></div>
-  <div id="none" hidden><ol id="hint"><li>Pick a tool, like Pixelate.</li><li>Click or draw a box on the video where you want it.</li><li>Press Track it. It follows along on its own.</li><li>Repeat for anything else, then save.</li></ol><ul id="list"></ul>
+  <div id="none" hidden><ol id="hint"><li>Pause where you want something to begin.</li><li>Pick a tool, then click or draw a box on the video.</li><li>Press Track it. It follows along on its own.</li><li>Move on and press End here to turn it off.</li></ol><ul id="list"></ul>
+    <section id="shapeSec"><h3>Video shape</h3>
+      <div class="seg" id="shape9"><button data-v="0"><i style="aspect-ratio:1.25"></i>Same</button><button data-v="0.5625"><i style="aspect-ratio:.5625"></i>9:16</button><button data-v="0.8"><i style="aspect-ratio:.8"></i>4:5</button><button data-v="1"><i style="aspect-ratio:1"></i>1:1</button><button data-v="1.7777778"><i style="aspect-ratio:1.78"></i>16:9</button></div>
+      <div class="row" id="rowKeep"><label for="keepOn">Keep in view</label><select id="keepOn"></select></div></section>
     <section id="length"><h3>Video length</h3><p id="lenSay"></p>
       <div class="pair"><button class="btn" id="cutHereA">Start here</button><button class="btn" id="cutHereB">End here</button></div>
       <button class="btn" id="cutAll" hidden>Use the whole video</button></section></div>
   <div id="props">
+  <section id="capLook">
+    <h3>Captions</h3>
+    <div class="row" id="rowLang"><label for="capLang">Spoken in</label><select id="capLang"></select></div>
+    <button class="btn go" id="capAuto"></button>
+    <ul id="capList"></ul>
+    <button class="btn" id="capAdd">Add a line at the playhead</button>
+    <div class="row"><span>Place</span><div class="seg" id="spot"><button data-v="top">Top</button><button data-v="middle">Middle</button><button data-v="bottom">Bottom</button></div></div>
+  </section>
+  <section id="soundLook">
+    <h3>Sound</h3>
+    <div class="seg" id="how"><button data-v="mute">Silence</button><button data-v="bleep">Bleep</button></div>
+  </section>
+  <section id="zoomLook">
+    <h3>Zoom</h3>
+    <div class="row"><label for="power">How close</label><input type="range" id="power" min="1.15" max="5" step="0.05"></div>
+    <p class="note">The dashed frame shows what will fill the screen. Press play to see it move.</p>
+  </section>
   <section id="textLook">
     <h3>Text style</h3>
     <textarea id="text" aria-label="Text"></textarea>
@@ -259,7 +323,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:3px}input[type=color]::-
     <div class="seg small" id="sizes" role="group" aria-label="Ready-made sizes"><button data-v="0.045">XS</button><button data-v="0.065">S</button><button data-v="0.09">M</button><button data-v="0.13">L</button><button data-v="0.19">XL</button><button data-v="0.28">2XL</button><button data-v="0.4">3XL</button></div>
     <div class="duo"><div class="seg marks2" id="styles" role="group" aria-label="Text style"><button data-k="bold" aria-label="Bold"><b>B</b></button><button data-k="italic" aria-label="Italic"><i>I</i></button><button data-k="under" aria-label="Underline"><u>U</u></button><button data-k="caps" aria-label="All capitals">AA</button></div>
     <div class="seg" id="align" role="group" aria-label="Line up"><button data-v="left" aria-label="Left"><svg class="ic"><path d="M3 5h14M3 10h8M3 15h11"/></svg></button><button data-v="center" aria-label="Center"><svg class="ic"><path d="M3 5h14M6 10h8M4.5 15h11"/></svg></button><button data-v="right" aria-label="Right"><svg class="ic"><path d="M3 5h14M9 10h8M6 15h11"/></svg></button></div></div>
-    <div class="row val"><label for="turn1">Rotate</label><input type="range" id="turn1" min="-180" max="180" step="1"><button class="num" aria-label="Straighten">0°</button></div>
+    <div class="row val" id="rowTurn1"><label for="turn1">Rotate</label><input type="range" id="turn1" min="-180" max="180" step="1"><button class="num" aria-label="Straighten">0°</button></div>
     <div class="row"><span>Behind it</span><div class="seg" id="behind"><button data-v="none">None</button><button data-v="box">Box</button><button data-v="edge">Outline</button></div></div>
     <div class="cols"><label><input type="color" id="color">Text</label><label id="lblBack"><input type="color" id="back2">Behind</label></div>
     <details><summary>More text options</summary>
@@ -281,6 +345,11 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:3px}input[type=color]::-
     <div class="row"><label for="palpha">Opacity</label><input type="range" id="palpha" min="0.05" max="1" step="0.05"></div>
     <div class="cols" id="rowPfill"><label><input type="color" id="pfill">Color</label></div>
   </section>
+  <section id="fxLook">
+    <h3>Coming and going</h3>
+    <div class="row"><span>Arrives</span><div class="seg" id="enter"><button data-v="none">Cut</button><button data-v="fade">Fade</button><button data-v="pop">Pop</button><button data-v="slide">Slide</button></div></div>
+    <div class="row"><span>Leaves</span><div class="seg" id="leave"><button data-v="none">Cut</button><button data-v="fade">Fade</button><button data-v="pop">Pop</button><button data-v="slide">Slide</button></div></div>
+  </section>
   <section id="coverLook">
     <h3>Cover style</h3>
     <div class="seg" id="kind"><button data-v="pixelate">Pixelate</button><button data-v="blur">Blur</button><button data-v="block">Block</button></div>
@@ -288,10 +357,11 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:3px}input[type=color]::-
     <div class="row"><span>Shape</span><div class="seg" id="shape"><button data-v="oval">Oval</button><button data-v="box">Box</button></div></div>
     <div class="row val"><label for="turn2">Rotate</label><input type="range" id="turn2" min="-180" max="180" step="1"><button class="num" aria-label="Straighten">0°</button></div>
     <div class="cols" id="rowFill"><label><input type="color" id="fill">Block color</label></div>
+    <label class="check">Hide everything else instead<input type="checkbox" id="invert"></label>
     <p id="weak">At this strength, faces and text may still be readable. Turn it up, or use Block, to hide something private.</p>
     <button class="btn" id="allFaces" hidden>Use this look on every face</button>
   </section>
-  <section>
+  <section id="moveLook">
     <h3>How it moves</h3>
     <div class="seg" id="mode" role="group" aria-label="How it moves">
       <button data-v="follow"><svg class="ic"><use href="#i-follow"/></svg>Track</button>
@@ -302,7 +372,8 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:3px}input[type=color]::-
     <div class="row" id="rowSpeed"><span>Play speed</span><div class="seg" id="speed"><button data-v="0.25">Slow</button><button data-v="0.5">Half</button><button data-v="1">Full</button></div></div>
     <details id="fine"><summary>Fine-tune</summary>
     <div class="row" id="rowSmooth"><label for="smooth">Smoothing</label><input type="range" id="smooth" min="0" max="1" step="0.05"></div>
-    <label class="check" id="rowGrow">Resize with the object<input type="checkbox" id="grow"></label></details>
+    <label class="check" id="rowGrow">Resize with the object<input type="checkbox" id="grow"></label>
+    <label class="check" id="rowRefind">Find it again after a cut<input type="checkbox" id="refind"></label></details>
     <button class="btn" id="clear">Remove movement</button>
   </section>
   </div>
@@ -310,7 +381,7 @@ input[type=color]::-webkit-color-swatch-wrapper{padding:3px}input[type=color]::-
 </div>
 
 <style>
-dialog{border:0;border-radius:20px;background:var(--card);color:var(--ink);padding:24px;width:min(520px,calc(100vw - 32px));max-height:calc(100% - 32px)}
+dialog{border:1px solid var(--edge);border-radius:24px;background:color-mix(in srgb,var(--card) 90%,transparent);-webkit-backdrop-filter:blur(30px) saturate(1.6);backdrop-filter:blur(30px) saturate(1.6);color:var(--ink);padding:24px;width:min(520px,calc(100vw - 32px));max-height:calc(100% - 32px)}
 dialog::backdrop{background:#08090ccc}
 dialog h2{margin:0 0 6px;font-size:21px;font-weight:700;line-height:1.2}dialog p{margin:0 0 16px;color:var(--soft)}
 #ebar{height:6px;border-radius:3px;background:var(--wash);overflow:hidden;margin-bottom:20px}#ebar i{display:block;height:100%;width:0;background:var(--blue)}
@@ -329,6 +400,13 @@ dialog h2{margin:0 0 6px;font-size:21px;font-weight:700;line-height:1.2}dialog p
 #shapes{display:grid;grid-template-columns:repeat(8,1fr);gap:2px;margin:0 -6px 18px;color:#ff3b30}#shapes button{height:46px;border-radius:10px;display:grid;place-items:center}#shapes svg{width:26px;height:26px}
 #emoji button:hover,#shapes button:hover{background:var(--wash)}#pics h3{font-size:14px;margin:0 0 6px;color:var(--soft);font-weight:600}
 </style>
+<div id="menu" class="card" hidden role="menu" aria-label="What to hide">
+  <button data-add="pixelate"><svg class="ic"><use href="#i-pixelate"/></svg><b>Pixelate</b><small>Big squares over a spot</small></button>
+  <button data-add="blur"><svg class="ic"><use href="#i-blur"/></svg><b>Blur</b><small>Soft and smooth</small></button>
+  <button data-add="block"><svg class="ic"><use href="#i-block"/></svg><b>Block</b><small>Solid, the safest for private things</small></button>
+  <button data-add="focus"><svg class="ic"><use href="#i-focus"/></svg><b>Focus</b><small>Blur everything except one thing</small></button>
+  <button data-add="faces"><svg class="ic"><use href="#i-faces"/></svg><b>Every face</b><small>Find and cover them all in one click</small></button>
+</div>
 <dialog id="pics" aria-labelledby="picsHead">
   <h2 id="picsHead">Add a picture or sticker</h2><p>Use your own file, like a logo, or pick one below. You can also paste a picture.</p>
   <button class="btn go" id="picFile" style="margin-bottom:18px">Choose a file</button><input type="file" id="pfile" accept="image/*" hidden>
