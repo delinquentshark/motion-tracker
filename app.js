@@ -1085,9 +1085,10 @@ async function makeVideo(me) {
   const audio = await input.getPrimaryAudioTrack(), aopt = {};
   if (audio) { const c = audio.codec ?? (await audio.getCodec?.()); if (!['aac', 'mp3'].includes(c) && (await MB.canEncodeAudio('aac'))) aopt.codec = 'aac'; }
   const output = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: 'in-memory' }), target: new MB.BufferTarget() });
+  const shift = trimmed() ? proj.cut.a : 0; // frame times count from the trimmed start
   const cv = await MB.Conversion.init({ input, output, tracks: 'primary', audio: aopt,
     ...(trimmed() ? { trim: { start: proj.cut.a, end: Math.min(dur, proj.cut.b) } } : {}), video: { codec, forceTranscode: true, quality: MB.QUALITY_VERY_HIGH, allowTransformationMetadata: false, processedWidth: w, processedHeight: h,
-      process: s => { s.draw(g, 0, 0, w, h); drawAll(g, w, h, s.timestamp, canvas, w, h); return canvas; } } });
+      process: s => { s.draw(g, 0, 0, w, h); drawAll(g, w, h, s.timestamp + shift, canvas, w, h); return canvas; } } });
   if (me !== turnNo) return null;
   conv = cv;
   if (!cv.isValid) throw new Error('This file’s format can’t be turned into an MP4 here.');
